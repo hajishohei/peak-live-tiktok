@@ -193,20 +193,24 @@ async function fetchWithTimeout(url, opts, ms) {
 // H-6: 更新後のrefresh_tokenはBlobに永続化し、コールドスタートや回転運用でも失効しないようにする。
 //      同時に走るrefreshは1本に集約（single-flight）して競合・多重更新を防ぐ。
 let tokenState = null; // { access, exp, refresh }
-let tokenLoaded = false;
+let tokenLoadPromise = null;
 let refreshPromise = null;
 const TOKEN_BLOB_PATH = "tts-token-state.json";
-async function loadTokenStateFromBlob() {
-  if (tokenLoaded) return;
-  tokenLoaded = true;
-  if (!blobConfigured()) return;
-  try {
-    const { get } = await import("../lib/blob.js");
-    const res = await get(TOKEN_BLOB_PATH, { access: "private" });
-    if (!res || res.statusCode !== 200 || !res.stream) return;
-    const j = JSON.parse(await new Response(res.stream).text());
-    if (j && j.access && j.refresh) tokenState = { access: j.access, exp: Number(j.exp) || 0, refresh: j.refresh };
-  } catch (e) { /* Blob未設定/未作成は無視 */ }
+// 保存済みトークンを読む。同時に来たリクエストは同じ読み込みを待つ（読み終わる前に古いトークンで叩かない）。
+// force=true … 他の処理（別のサーバー）がトークンを更新した可能性があるときに読み直す。
+function loadTokenStateFromBlob(force) {
+  if (tokenLoadPromise && !force) return tokenLoadPromise;
+  tokenLoadPromise = (async () => {
+    if (!blobConfigured()) return;
+    try {
+      const { get } = await import("../lib/blob.js");
+      const res = await get(TOKEN_BLOB_PATH, { access: "private" });
+      if (!res || res.statusCode !== 200 || !res.stream) return;
+      const j = JSON.parse(await new Response(res.stream).text());
+      if (j && j.access && j.refresh && (!tokenState || (Number(j.exp) || 0) >= (tokenState.exp || 0))) tokenState = { access: j.access, exp: Number(j.exp) || 0, refresh: j.refresh };
+    } catch (e) { /* 未作成は無視 */ }
+  })();
+  return tokenLoadPromise;
 }
 async function saveTokenStateToBlob() {
   if (!blobConfigured() || !tokenState) return;
@@ -284,12 +288,26 @@ async function callTT(opts) {
   opts.method = method; opts.query = query; opts.bodyObj = bodyObj;
   await loadTokenStateFromBlob(); // 永続化済みトークン（回転後のrefresh含む）を先に読む
   const canRefresh = () => !!(opts.env.refresh || (tokenState && tokenState.refresh));
+  // 期限切れが分かっているなら、失敗する呼び出しをせずに先に更新する
+  if (tokenState && Date.now() >= tokenState.exp && canRefresh()) { try { await refreshAccessToken(opts.env); } catch (e) { await loadTokenStateFromBlob(true); } }
   let j;
   for (let attempt = 0; attempt < 4; attempt++) {
     j = await doRequest(opts, activeToken(opts.env));
-    if (isExpiredAuth(j) && canRefresh()) {
-      try { const fresh = await refreshAccessToken(opts.env); j = await doRequest(opts, fresh); }
-      catch (e) { return { code: (j && j.code) || -1, message: (j && j.message ? j.message + " / " : "") + String(e.message || e) }; }
+    if (isExpiredAuth(j)) {
+      // 別のサーバーが先にトークンを更新していることがある（更新すると古いrefresh_tokenは使えなくなる）。
+      // まず保存済みのトークンを読み直し、それでも駄目なときだけ自分で更新する。
+      const before = activeToken(opts.env);
+      await loadTokenStateFromBlob(true);
+      if (activeToken(opts.env) !== before) j = await doRequest(opts, activeToken(opts.env));
+      if (isExpiredAuth(j) && canRefresh()) {
+        try { const fresh = await refreshAccessToken(opts.env); j = await doRequest(opts, fresh); }
+        catch (e) {
+          // 更新が同時に走って負けた場合：少し待って、勝った側が保存したトークンで取り直す
+          await sleep(1500); await loadTokenStateFromBlob(true);
+          if (activeToken(opts.env) !== before) j = await doRequest(opts, activeToken(opts.env));
+          if (isExpiredAuth(j)) return { code: (j && j.code) || -1, message: (j && j.message ? j.message + " / " : "") + String(e.message || e) };
+        }
+      }
     }
     if (isTransient(j) && attempt < 3) { await sleep(700 * (attempt + 1)); continue; }
     break;

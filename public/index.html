@@ -1081,6 +1081,9 @@ async function loadAll(){
       res=await r.json();
     }catch(e){ if(myGen!==loadGen) return; gs.textContent=""; showGlobalError("通信エラー: "+String(e)); return; }
     if(myGen!==loadGen) return; // より新しい読み込みが始まっている→この応答は破棄
+    // 開いた直後はTikTokの認証の更新と重なって失敗することがある → エラーを出さずに自動で取り直す（最大2回）
+    if(res.error && (loadAll._retry||0)<2 && /credential|access_token|token|timeout|一時|try again/i.test(res.error)){ loadAll._retry=(loadAll._retry||0)+1; gs.textContent="TikTokと接続し直しています…"; await new Promise(r=>setTimeout(r,3000)); if(myGen===loadGen){ showLoading(false); setControlsDisabled(false); return loadAll(); } return; }
+    loadAll._retry=0;
     if(res.error){ gs.textContent=""; showGlobalError("データ取得エラー: "+res.error); ["dotIns","dotProd","dotDaily","dotHour","dotDow","dotNewEx","dotTrend"].forEach(d=>setDot(d,"bad")); return; }
     DATA=res;
     document.getElementById("storeSub").textContent=`TikTok Shop連携 · ${esc(res.shop&&res.shop.name||"")} · ${esc(res.range.since)}〜${esc(res.range.until)}`;
@@ -3004,7 +3007,7 @@ async function fcLoad(retry){
   try{
     const r=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"forecast"})}).then(x=>x.json());
     // 画面を開いた直後は他の集計と同時にTikTokの認証を更新するため、1回だけ失敗することがある → 少し待って取り直す
-    if(!r.ok && !retry){ desc.textContent="計算中…"; setTimeout(()=>fcLoad(true),4000); return; }
+    if(!r.ok && (retry||0)<3){ desc.textContent="計算中…"; setTimeout(()=>fcLoad((retry||0)+1),8000); return; }
     if(!r.ok){ desc.textContent="予想を計算できませんでした: "+(r.error||""); return; }
     fcData=r; fcRender();
   }catch(e){ desc.textContent="予想を計算できませんでした: "+(e&&e.message||e); }
