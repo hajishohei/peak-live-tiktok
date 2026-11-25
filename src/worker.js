@@ -10,20 +10,22 @@ import product_analytics from "../api/product_analytics.js";
 import query from "../api/query.js";
 import returns_probe from "../api/returns_probe.js";
 import shipping_cost from "../api/shipping_cost.js";
+import sheet_sync from "../api/sheet_sync.js";
 import snapshot from "../api/snapshot.js";
 import stock_snapshot from "../api/stock_snapshot.js";
 
 const HANDLERS = {
   auth, callback, live_analytics, live_ingest, live_sessions, order_probe,
-  product_analytics, query, returns_probe, shipping_cost, snapshot, stock_snapshot,
+  product_analytics, query, returns_probe, shipping_cost, sheet_sync, snapshot, stock_snapshot,
 };
 
 // Basic認証をかけないパス（旧 middleware.js の matcher と同じ前方一致）
 //   api/live_ingest … 合言葉 LIVE_INGEST_KEY、またはダッシュボードのBasic認証で可
 //   api/live_sessions … 合言葉 COLLECT_KEY、またはダッシュボードのBasic認証で可
 //   api/callback … TikTok OAuth のリダイレクト先
+//   api/sheet_sync … 在庫管理シートの Apps Script が送る（合言葉 SHEET_SYNC_KEY 必須）
 //   favicon.svg
-const PUBLIC_PREFIXES = ["api/live_ingest", "api/live_sessions", "api/callback", "favicon.svg"];
+const PUBLIC_PREFIXES = ["api/live_ingest", "api/live_sessions", "api/callback", "api/sheet_sync", "favicon.svg"];
 
 function basicAuth(request, env) {
   const user = env.DASH_USER || "";

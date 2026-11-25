@@ -317,13 +317,13 @@ th { top:var(--stickyTop,0px); }
       <div class="kpi"><div class="label">粗利益（推定）</div><div class="val" id="kpiGP" style="color:#2f6f4f">—</div><div class="delta" id="kpiGPd">純売上 − 原価</div></div>
       <div class="kpi"><div class="label">粗利率（推定）</div><div class="val" id="kpiGM">—</div><div class="delta">粗利 ÷ 純売上</div></div>
       <div class="kpi"><div class="label">原価合計（推定）</div><div class="val" id="kpiCOGS">—</div><div class="delta">Σ(原価×販売個数)</div></div>
-      <div class="kpi"><div class="label">原価マッチ率</div><div class="val" id="kpiMatch">—</div><div class="delta" id="kpiMatchD">SD実原価で出せた商品の割合</div></div>
+      <div class="kpi"><div class="label">原価マッチ率</div><div class="val" id="kpiMatch">—</div><div class="delta" id="kpiMatchD">シートの原価で出せた商品の割合</div></div>
     </div>
     <div class="note" style="margin-bottom:12px;font-size:11.5px">
       <b>売上</b>は、発送前キャンセルは元々未計上のため差し引かず、<b>返品・返金済みの金額だけ</b>を差し引いた純額です。<br>
       <b>発送前キャンセル</b>＝注文がキャンセルされ発送に至らなかったもの（売上に未計上）。<b>返品・返金済み</b>＝発送後に返品/返金されたもの（売上計上→返金額を差引）。TTSセラーセンター「購入後分析」と同じ2区分です。<br>
       <span style="color:#9a5b00">※ TTSの「合計商品数」は<b>商品点数</b>、当ダッシュボードのキャンセルは<b>注文件数</b>（点数も併記）。さらにTTSは<b>操作日</b>・期間6/1〜6/29、当方は<b>注文日</b>基準のため、件数は完全一致しません。</span><br>
-      <b>原価マッチ率</b>＝全商品のうち <b>SD（スーパーデリバリー）仕入れ実績の原価</b>で原価を出せた商品の割合。残りは <b>売値×<span id="rateNote">50</span>%</b> で仮定した<b>推定</b>です。マッチ率が高いほど粗利の精度が上がり、「原価・在庫」タブで対応付けを調整できます。
+      <b>原価マッチ率</b>＝全商品のうち <b>在庫管理シートの基準仕入単価</b>で原価を出せた商品の割合。残りは <b>上代×<span id="rateNote">50</span>%</b> で仮定した<b>推定</b>です。原価の修正は<a href="https://docs.google.com/spreadsheets/d/14SL7M7mieHoPXNXbcXWSif3azsXbCDzviu51GcbAtuo/edit" target="_blank" rel="noopener">在庫管理シート</a>で行います（1時間ごとに自動反映）。
     </div>
     <div class="card">
       <h2 id="progTitle" data-acc="progress">📈 当月の進捗</h2>
@@ -827,26 +827,26 @@ th { top:var(--stickyTop,0px); }
     </div>
     <div class="card">
       <h2>🧾 原価の内訳（請求書照合用）</h2>
-      <p class="desc">選択期間の販売を、原価の出どころで <b>SD（スーパーデリバリー）仕入れ</b> と <b>個別ブランド</b> に分けて集計します。SDの請求書照合は「SD原価合計」と、下の<b>仕入台帳</b>を突き合わせてください。個別ブランドは商品名から推定したブランド別に内訳を表示します。</p>
+      <p class="desc">選択期間の販売を、原価の出どころで <b>シート原価</b>（在庫管理シートの基準仕入単価）と <b>推定原価</b>（シートに無い商品）に分けて集計します。推定の商品は商品名から推定したブランド別に内訳を表示します。シートに登録すれば精度が上がります。</p>
       <div class="grid2">
         <div class="card" style="margin:0;background:#f7f9f8">
-          <h2 style="font-size:14px">SD仕入れ</h2>
+          <h2 style="font-size:14px">シート原価の商品</h2>
           <div class="kpis" style="grid-template-columns:repeat(2,1fr);margin:0">
-            <div class="kpi"><div class="label">SD原価合計</div><div class="val" id="spSdCogs" style="color:#b5651d">—</div><div class="delta" id="spSdMeta">—</div></div>
-            <div class="kpi"><div class="label">SD粗利</div><div class="val" id="spSdGp" style="color:#2f6f4f">—</div><div class="delta" id="spSdRev">純売上</div></div>
+            <div class="kpi"><div class="label">原価合計</div><div class="val" id="spSdCogs" style="color:#b5651d">—</div><div class="delta" id="spSdMeta">—</div></div>
+            <div class="kpi"><div class="label">粗利</div><div class="val" id="spSdGp" style="color:#2f6f4f">—</div><div class="delta" id="spSdRev">純売上</div></div>
           </div>
         </div>
         <div class="card" style="margin:0;background:#f8f7f9">
-          <h2 style="font-size:14px">個別ブランド</h2>
+          <h2 style="font-size:14px">推定原価の商品</h2>
           <div class="kpis" style="grid-template-columns:repeat(2,1fr);margin:0">
-            <div class="kpi"><div class="label">個別原価合計</div><div class="val" id="spOtCogs" style="color:#b5651d">—</div><div class="delta" id="spOtMeta">—</div></div>
-            <div class="kpi"><div class="label">個別粗利</div><div class="val" id="spOtGp" style="color:#2f6f4f">—</div><div class="delta" id="spOtRev">純売上</div></div>
+            <div class="kpi"><div class="label">推定原価合計</div><div class="val" id="spOtCogs" style="color:#b5651d">—</div><div class="delta" id="spOtMeta">—</div></div>
+            <div class="kpi"><div class="label">粗利</div><div class="val" id="spOtGp" style="color:#2f6f4f">—</div><div class="delta" id="spOtRev">純売上</div></div>
           </div>
           <div style="margin-top:8px"><button class="mini" id="brandJump">▼ ブランド別の内訳を見る</button></div>
         </div>
       </div>
       <div style="margin-top:14px">
-        <h2 style="font-size:13.5px;margin:0 0 6px">個別ブランド別の内訳（推定）</h2>
+        <h2 style="font-size:13.5px;margin:0 0 6px">推定原価の商品：ブランド別の内訳</h2>
         <p class="desc" style="margin:0 0 8px">原価は <b>推定原価×販売数</b>。ブランド名は商品名からの自動推定のため目安です。発注タイミング（在庫増加）連動は履歴記録の開始後に反映します。</p>
         <div id="brandBody"></div>
       </div>
@@ -871,24 +871,20 @@ th { top:var(--stickyTop,0px); }
     </div>
     <div class="card">
       <h2>🏷️ ブランド別 商品エクスプローラー</h2>
-      <p class="desc">どのブランドが・どの商品を出していて・どれくらい売れているか・在庫はいくつかを、ブランド単位で調べられます。行をクリックで、そのブランドの商品明細（販売数・売上・在庫）を開閉します。<span class="muted">ブランドは自動推定（SDは仕入先、非SDは商品名から）。</span></p>
+      <p class="desc">どのブランドが・どの商品を出していて・どれくらい売れているか・在庫はいくつかを、ブランド単位で調べられます。行をクリックで、そのブランドの商品明細（販売数・売上・在庫）を開閉します。<span class="muted">ブランドは商品名から自動推定。</span></p>
       <div style="margin-bottom:8px"><input id="brandSearch" placeholder="🔍 ブランド名で検索…" style="width:240px"></div>
       <div id="brandExpBody"><div class="loading">読み込み中…</div></div>
     </div>
     <div class="card">
       <h2><span class="dot load" id="dotTT"></span>📦 TikTok Shop 商品一覧（在庫・原価・粗利）</h2>
-      <p class="desc">TikTok Shopの<b>全商品</b>。在庫数はTikTokの実在庫。<b>原価は各行で編集できます</b>（金額を直接入力 or SD仕入れ商品を選択）。空欄の商品はSD実績から自動マッチ、無ければ売価×係数で推定。編集は<b>「保存して反映」</b>で確定します。</p>
+      <p class="desc">TikTok Shopの<b>全商品</b>。<b>在庫数</b>はTikTokの実在庫、<b>帳簿在庫</b>と<b>原価</b>は<a href="https://docs.google.com/spreadsheets/d/14SL7M7mieHoPXNXbcXWSif3azsXbCDzviu51GcbAtuo/edit" target="_blank" rel="noopener">在庫管理シート</a>から（1時間ごとに自動反映）。<b>差</b>＝TikTok在庫 − 帳簿在庫。シートに無い商品の原価は売価×50%で推定。<span id="sheetMeta" class="muted"></span></p>
       <div id="ttStockNote"></div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
         <input id="ttSearch" placeholder="🔍 商品名で検索…" style="width:260px">
         <span class="muted" id="ttCount"></span>
-        <label style="font-size:12.5px;margin-left:auto">原価未設定の推定＝売価×
-          <input id="rateInput" type="number" min="5" max="95" step="5" style="width:58px;padding:4px 6px"> %
-        </label>
-        <button class="primary" id="ovrSave">💾 保存して反映</button>
-        <button class="mini" id="ovrReset">編集をリセット</button>
+        <label style="font-size:12.5px"><input type="checkbox" id="ttDiffOnly"> 帳簿と差がある商品だけ</label>
+        <a class="mini" href="https://docs.google.com/spreadsheets/d/14SL7M7mieHoPXNXbcXWSif3azsXbCDzviu51GcbAtuo/edit" target="_blank" rel="noopener" style="margin-left:auto;text-decoration:none">在庫管理シートを開く ↗</a>
       </div>
-      <div id="ovrStatus" class="muted" style="margin-bottom:8px"></div>
       <div id="ttBody"><div class="loading">読み込み中…</div></div>
     </div>
     <div class="card">
@@ -896,21 +892,10 @@ th { top:var(--stickyTop,0px); }
       <p class="desc">SDの仕入履歴を「いつ・どの購入先から・何を・いくらで・何個」で記録します。<b>選択期間</b>の仕入を購入先別に集計。請求書と件数・金額を突き合わせてください。<span id="purMeta" class="muted"></span></p>
       <div id="purBody"><div class="loading">読み込み中…</div></div>
     </div>
-    <details style="margin-top:4px">
-      <summary style="cursor:pointer;color:#555;font-size:13px;padding:6px 2px">参考：SD仕入れ実績ベースの推定在庫（仕入累計 − 販売数）を表示</summary>
-      <div class="card" style="margin-top:8px">
-        <p class="desc">SD品番単位の参考値。<b>推定在庫＝SD仕入数量累計 − TikTok純販売数</b>。上のTikTok実在庫が正です。こちらは仕入れ実績の確認用。</p>
-        <div style="margin-bottom:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <input id="invSearch" placeholder="🔍 商品名・仕入先・品番で検索…" style="width:280px">
-          <span class="muted" id="invCount"></span>
-        </div>
-        <div id="invBody"><div class="loading">読み込み中…</div></div>
-      </div>
-    </details>
   </div>
 
   <div class="foot" id="snapFoot" style="margin-bottom:4px"></div>
-  <div class="foot">データ提供: TikTok Shop (Peak TOKYO) · 原価=スーパーデリバリー仕入れ実績 · 開くたび／再読み込みのたびに最新データを取得します（10分キャッシュ）</div>
+  <div class="foot">データ提供: TikTok Shop (Peak TOKYO) · 原価=在庫管理シート（基準仕入単価） · 開くたび／再読み込みのたびに最新データを取得します（10分キャッシュ）</div>
 </div>
 </div><!-- /.app -->
 
@@ -922,24 +907,18 @@ const num=n=>(Number(n)||0).toLocaleString("ja-JP");
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function setDot(id,s){const e=document.getElementById(id); if(e)e.className="dot "+s;}
 function costSrcBadge(src){
-  // 3分類でシンプルに: SD実績原価 / 手動入力 / 推定
+  // シート原価 / 一部推定 / 推定
   let label='推定', col='#d4861f';
-  if(src==='manual-cost'){ label='手動'; col='#2f6f4f'; }
-  else if(src==='jev'){ label='AI判定'; col='#3f6fb0'; }  // Jevで名寄せしたぶん（確信度の高いものだけ採用）
-  else if(src==='manual'||(src&&src.indexOf('sd')===0)){ label='SD原価'; col='#2f6f4f'; }
-  else if(src==='manual-none'){ label='0円'; col='#9a9a9a'; }
+  if(src==='sheet'){ label='シート'; col='#2f6f4f'; }
+  else if(src==='mixed'){ label='一部推定'; col='#3f6fb0'; }
   return `<span style="font-size:10px;font-weight:700;color:#fff;background:${col};border-radius:5px;padding:1px 6px;white-space:nowrap">${label}</span>`;
 }
+const SHEET_URL="https://docs.google.com/spreadsheets/d/14SL7M7mieHoPXNXbcXWSif3azsXbCDzviu51GcbAtuo/edit";
 // localStorage書き込みの安全ラッパ（Safariプライベートモード等では例外→操作全体が死ぬのを防ぐ）
 function lsSet(k,v){ try{ localStorage.setItem(k,v); return true; }catch(e){ return false; } }
 function lsDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
-const COST_OVR_KEY="peak_tt_cost_overrides_v1", COST_RATE_KEY="peak_tt_assume_rate_v1", COST_MANUAL_KEY="peak_tt_manual_costs_v1";
-function loadOvr(){ try{return JSON.parse(localStorage.getItem(COST_OVR_KEY)||"{}");}catch(e){return {};} }
-function saveOvr(o){ lsSet(COST_OVR_KEY,JSON.stringify(o)); }
-function loadManual(){ try{return JSON.parse(localStorage.getItem(COST_MANUAL_KEY)||"{}");}catch(e){return {};} }
-function saveManual(o){ lsSet(COST_MANUAL_KEY,JSON.stringify(o)); }
-function loadRate(){ const v=parseFloat(localStorage.getItem(COST_RATE_KEY)); return (v>0&&v<1)?v:0.5; }
-function saveRate(v){ lsSet(COST_RATE_KEY,String(v)); }
+// 旧：ブラウザごとの原価手入力（廃止。原価は在庫管理シートに一本化）の保存分を掃除
+["peak_tt_cost_overrides_v1","peak_tt_assume_rate_v1","peak_tt_manual_costs_v1"].forEach(lsDel);
 const DOW=["日","月","火","水","木","金","土"];
 let charts={}; function destroy(id){ if(charts[id]){try{charts[id].destroy();}catch(e){} delete charts[id];} }
 const PAL={new:"#2f6f4f",bar:"#3a7ca5",barHi:"#d4861f",rate:"#b3261e"};
@@ -969,7 +948,7 @@ function cmpResolve(preset,fromId,toId){
   return {since:preset,until:"today",label:lab};
 }
 async function cmpFetch(r){
-  const rr=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"dashboard",compare:true,since:r.since,until:r.until,costOverrides:loadOvr(),manualCosts:loadManual(),assumeRate:loadRate()})});
+  const rr=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"dashboard",compare:true,since:r.since,until:r.until})});
   return await rr.json();
 }
 function cmpLiveSec(res){
@@ -1077,7 +1056,7 @@ async function loadAll(){
   try{
     let res;
     try{
-      const r=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"dashboard",since:R.since,until:R.until,costOverrides:loadOvr(),manualCosts:loadManual(),assumeRate:loadRate()})});
+      const r=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"dashboard",since:R.since,until:R.until})});
       res=await r.json();
     }catch(e){ if(myGen!==loadGen) return; gs.textContent=""; showGlobalError("通信エラー: "+String(e)); return; }
     if(myGen!==loadGen) return; // より新しい読み込みが始まっている→この応答は破棄
@@ -1150,7 +1129,7 @@ function renderOverview(){
   document.getElementById("kpiGM").textContent=pct(pr.grossMargin||0);
   document.getElementById("kpiCOGS").textContent=yen(pr.cogs||0);
   document.getElementById("kpiMatch").textContent=cm.totalProducts?pct((cm.matchedProducts||0)/cm.totalProducts):"—";
-  document.getElementById("kpiMatchD").textContent=cm.totalProducts?`${num(cm.matchedProducts)}/${num(cm.totalProducts)}商品がSD実原価・残りは推定`:"SD実原価で出せた商品の割合";
+  document.getElementById("kpiMatchD").textContent=cm.totalProducts?`${num(cm.matchedProducts)}/${num(cm.totalProducts)}商品がシート原価・残りは推定`:"シートの原価で出せた商品の割合";
   const rn=document.getElementById("rateNote"); if(rn) rn.textContent=Math.round((pr.assumeRate||0.5)*100);
   const p=DATA.products||[];
   if(p[0]){ document.getElementById("hlHero").textContent=p[0].name; document.getElementById("hlHeroS").textContent="純売上 "+yen(p[0].net); }
@@ -1268,68 +1247,52 @@ function renderProducts(){
   setDot("dotProd","ok");
 }
 
-let invSort={key:"stock",dir:-1}, ttSort={key:"stock",dir:-1};
+let ttSort={key:"stock",dir:-1};
 function renderTTStock(){
   const ts=DATA.ttStock||{available:false};
   const note=document.getElementById("ttStockNote");
   if(!ts.available){
     document.getElementById("sTTStock").textContent="—"; document.getElementById("sTTStockYen").textContent="—";
     document.getElementById("sTTStockD").textContent="取得できません";
-    note.innerHTML=`<div class="err" style="margin-bottom:10px">TikTok Shopの在庫を取得できませんでした：${esc((ts.error||"不明なエラー").slice(0,160))}<br><b>商品（Product）APIの権限が必要です。</b> TikTok Partner Center でアプリに商品権限を追加し、<code>/api/auth</code> から再認可してください。再認可後にこのページを再読み込みすると在庫が表示されます。</div>`;
-    document.getElementById("ttBody").innerHTML=`<div class="muted">実在庫データなし（権限付与＆再認可で表示されます）。下の「推定在庫」は仕入実績ベースで参照できます。</div>`;
+    note.innerHTML=`<div class="err" style="margin-bottom:10px">TikTok Shopの在庫を取得できませんでした：${esc((ts.error||"不明なエラー").slice(0,160))}<br><b>商品（Product）APIの権限が必要です。</b> TikTok Partner Center でアプリに商品権限を追加し、<code>/api/auth</code> から再認可してください。</div>`;
+    document.getElementById("ttBody").innerHTML=`<div class="muted">実在庫データなし</div>`;
     document.getElementById("ttCount").textContent="";
     setDot("dotTT","bad"); return;
   }
-  note.innerHTML="";
+  const sh=ts.sheet||{};
+  note.innerHTML=sh.skus?"":`<div class="err" style="margin-bottom:10px">在庫管理シートのデータがまだ届いていません（原価はすべて推定）。シートの「拡張機能 → Apps Script」で送信の設定をしてください。</div>`;
+  const sm=document.getElementById("sheetMeta"); if(sm) sm.textContent=sh.skus?` シート ${num(sh.skus)}SKU・${esc(String(sh.updatedAt||"").replace("T"," ").slice(0,16))} 時点`:"";
   document.getElementById("sTTStock").textContent=num(ts.totalStock||0)+"個";
   document.getElementById("sTTStockYen").textContent=yen(ts.totalStockValue||0);
-  document.getElementById("sTTStockD").textContent=`表示中 ${num(ts.count||0)}商品`+(ts.hiddenExcluded?`（非表示 ${num(ts.hiddenExcluded)}件は除外）`:"");
-  document.getElementById("rateInput").value=Math.round(loadRate()*100);
-  const manual=loadManual(), ovr=loadOvr();
+  document.getElementById("sTTStockD").textContent=`表示中 ${num(ts.count||0)}商品・帳簿在庫 ${num(ts.totalBookStock||0)}個`+(ts.hiddenExcluded?`（非表示 ${num(ts.hiddenExcluded)}件は除外）`:"");
   const q=(document.getElementById("ttSearch").value||"").trim().toLowerCase();
-  let rows=(ts.items||[]).filter(r=>!q||(r.title||"").toLowerCase().includes(q));
+  const diffOnly=document.getElementById("ttDiffOnly").checked;
+  let rows=(ts.items||[]).filter(r=>(!q||(r.title||"").toLowerCase().includes(q))&&(!diffOnly||r.diff));
   const k=ttSort.key,dir=ttSort.dir; rows.sort((a,b)=>{const av=a[k]==null?-1:a[k],bv=b[k]==null?-1:b[k];return (av<bv?-1:av>bv?1:0)*dir;});
-  document.getElementById("ttCount").textContent=`${rows.length}件 / 全${(ts.items||[]).length}商品`;
+  document.getElementById("ttCount").textContent=`${rows.length}件 / 全${(ts.items||[]).length}商品`+(ts.diffItems?`・帳簿と差 ${num(ts.diffItems)}件`:"");
   const show=expanded["tt"]?rows:rows.slice(0,20);
   const ar=key=>ttSort.key===key?(ttSort.dir<0?"▼":"▲"):"";
-  // SD紐付け用の選択肢（在庫=SDマスタ由来のbase一覧）。重複排除。
-  const sdOpts=(DATA.inventory||[]).slice().sort((a,b)=>(a.name<b.name?-1:1))
-    .map(m=>`<option value="${esc(m.base)}">${esc((m.name||m.base).slice(0,40))}（¥${num(m.cost)}）</option>`).join("");
-  let h=`<table><thead><tr>
-    <th class="sortable" data-k="title">商品 <span class="arrow">${ar("title")}</span></th>
-    <th class="sortable" data-k="stock">在庫数 <span class="arrow">${ar("stock")}</span></th>
-    <th class="sortable" data-k="salePrice">売価 <span class="arrow">${ar("salePrice")}</span></th>
-    <th>原価（編集可）</th>
-    <th class="sortable" data-k="margin">粗利率 <span class="arrow">${ar("margin")}</span></th>
-    <th class="sortable" data-k="stockValue">在庫金額 <span class="arrow">${ar("stockValue")}</span></th>
-    <th>リンク</th></tr></thead><tbody>`;
+  const th=(key,label)=>`<th class="sortable" data-k="${key}">${label} <span class="arrow">${ar(key)}</span></th>`;
+  let h=`<table><thead><tr>${th("title","商品")}${th("stock","TikTok在庫")}${th("bookStock","帳簿在庫")}${th("diff","差")}${th("salePrice","売価")}${th("cost","原価")}${th("margin","粗利率")}${th("stockValue","在庫金額")}<th>リンク</th></tr></thead><tbody>`;
   show.forEach(r=>{ const lowStock=(r.stock!=null&&r.stock<=3); const scol=r.stock===0?"#b3261e":(lowStock?"#d4861f":"#1f1f1f");
-    const mc=manual[r.title]; const mcVal=(mc===0||mc)?mc:"";
-    const curOvr=Object.prototype.hasOwnProperty.call(ovr,r.title)?ovr[r.title]:"";
     const mcol=(r.margin==null)?"#9a9a9a":(r.margin>=0.4?"#2f6f4f":(r.margin>=0.2?"#d4861f":"#b3261e"));
+    const dcol=r.diff?"#b3261e":"#9a9a9a";
     const btn=r.link?`<a href="${esc(r.link)}" target="_blank" rel="noopener" class="mini" style="text-decoration:none;display:inline-block">商品ページ ↗</a>`:`<span class="muted" style="font-size:11px">—</span>`;
     h+=`<tr>
       <td style="white-space:normal">${esc(r.title)}</td>
       <td style="font-weight:700;color:${scol}">${r.stock==null?"—":num(r.stock)+"個"}</td>
+      <td>${r.bookStock==null?"—":num(r.bookStock)+"個"}</td>
+      <td style="font-weight:700;color:${dcol}">${r.diff==null?"—":(r.diff>0?"+":"")+num(r.diff)}</td>
       <td>${r.salePrice==null?"—":yen(r.salePrice)}</td>
-      <td style="white-space:nowrap">
-        <input type="number" min="0" step="1" placeholder="${r.cost==null?'原価':num(r.cost)}" value="${mcVal}" data-mc="${esc(r.title)}" style="width:78px;padding:3px 5px"> 円
-        ${costSrcBadge(r.costSource)}
-        <br><select data-ovr="${esc(r.title)}" style="max-width:200px;margin-top:3px;font-size:11px"><option value="">SD紐付けなし</option>${sdOpts}</select>
-      </td>
+      <td style="white-space:nowrap">${r.cost==null?"—":yen(r.cost)} ${costSrcBadge(r.costSource)}</td>
       <td style="font-weight:700;color:${mcol}">${r.margin==null?"—":pct(r.margin)}</td>
       <td>${r.stockValue==null?"—":yen(r.stockValue)}</td>
       <td>${btn}</td></tr>`; });
   document.getElementById("ttBody").innerHTML=h+`</tbody></table>`+moreBtn("tt",rows.length);
-  // 現在のSD紐付けをselectに反映
-  document.querySelectorAll('#ttBody select[data-ovr]').forEach(sel=>{ const c=Object.prototype.hasOwnProperty.call(ovr,sel.dataset.ovr)?ovr[sel.dataset.ovr]:""; if(c&&c!=="NONE") sel.value=c; });
-  document.querySelectorAll('#ttBody input[data-mc]').forEach(inp=>inp.addEventListener("change",()=>{ const m=loadManual(); const key=inp.dataset.mc; const v=inp.value.trim(); if(v==="") delete m[key]; else m[key]=Number(v); saveManual(m); markDirty(); }));
-  document.querySelectorAll('#ttBody select[data-ovr]').forEach(sel=>sel.addEventListener("change",()=>{ const o=loadOvr(); const key=sel.dataset.ovr; if(sel.value==="") delete o[key]; else o[key]=sel.value; saveOvr(o); markDirty(); }));
   document.querySelectorAll('#ttBody th.sortable').forEach(th=>th.addEventListener("click",()=>{const key=th.dataset.k; if(ttSort.key===key)ttSort.dir*=-1; else{ttSort.key=key; ttSort.dir=(key==="title")?1:-1;} renderTTStock();}));
   document.querySelectorAll('#ttBody [data-exp]').forEach(b=>b.addEventListener("click",()=>{expanded["tt"]=!expanded["tt"]; renderTTStock();}));
   setDot("dotTT","ok");
 }
-function markDirty(){ const e=document.getElementById("ovrStatus"); if(e) e.textContent="● 未保存の変更があります —「💾 保存して反映」を押すと粗利・在庫金額に反映されます"; }
 
 // ===== 月次進捗・目標・配信効率・スナップショット =====
 const GOAL_KEY="peak_tt_goals_v1", SHIFT_KEY="peak_tt_shifts_v1";
@@ -1443,37 +1406,17 @@ async function updateSnapshot(){
   }catch(e){ if(msg) msg.textContent="✗ 通信エラー"; if(btn){ btn.disabled=false; btn.textContent="🔄 履歴を更新"; } }
 }
 function renderStock(){
-  const pr=DATA.profit||{}; const inv=DATA.inventory||[]; const cm=DATA.costMeta||{};
+  const pr=DATA.profit||{};
   document.getElementById("sGP").textContent=yen(pr.grossProfit||0);
   document.getElementById("sGM").textContent=pct(pr.grossMargin||0);
   renderProfitSplit(); renderPurchases(); renderBrandExplorer(); renderShipping();
   renderTTStock();
-  // inventory table
-  const q=(document.getElementById("invSearch").value||"").trim().toLowerCase();
-  let rows=inv.filter(r=>!q||(r.name||"").toLowerCase().includes(q)||(r.vendor||"").toLowerCase().includes(q)||(r.base||"").includes(q)||(r.maker||"").toLowerCase().includes(q));
-  const k=invSort.key,dir=invSort.dir; rows.sort((a,b)=>(a[k]<b[k]?-1:a[k]>b[k]?1:0)*dir);
-  document.getElementById("invCount").textContent=`${rows.length}件 / 全${inv.length}商品`;
-  const show=expanded["inv"]?rows:rows.slice(0,15);
-  const arrow=key=>invSort.key===key?(invSort.dir<0?"▼":"▲"):"";
-  let h=`<table><thead><tr>
-    <th class="sortable" data-k="name">SD商品名 <span class="arrow">${arrow("name")}</span></th>
-    <th class="sortable" data-k="vendor">仕入先 <span class="arrow">${arrow("vendor")}</span></th>
-    <th class="sortable" data-k="base">SD品番 <span class="arrow">${arrow("base")}</span></th>
-    <th class="sortable" data-k="cost">原価 <span class="arrow">${arrow("cost")}</span></th>
-    <th class="sortable" data-k="purchased">仕入累計 <span class="arrow">${arrow("purchased")}</span></th>
-    <th class="sortable" data-k="sold">販売数 <span class="arrow">${arrow("sold")}</span></th>
-    <th class="sortable" data-k="stock">推定在庫 <span class="arrow">${arrow("stock")}</span></th></tr></thead><tbody>`;
-  show.forEach(r=>{ const scol=r.stock<0?"#b3261e":(r.stock===0?"#9a9a9a":"#1f1f1f");
-    h+=`<tr><td style="white-space:normal">${esc(r.name||"(名称なし)")}</td><td>${esc(r.vendor||"")}</td><td style="font-size:11px;color:#888">${esc(r.base)}</td><td>${yen(r.cost)}</td><td>${num(r.purchased)}個</td><td>${num(r.sold)}個</td><td style="font-weight:700;color:${scol}">${num(r.stock)}個</td></tr>`; });
-  document.getElementById("invBody").innerHTML=h+`</tbody></table>`+moreBtn("inv",rows.length);
-  document.querySelectorAll('#invBody th.sortable').forEach(th=>th.addEventListener("click",()=>{const key=th.dataset.k; if(invSort.key===key)invSort.dir*=-1; else{invSort.key=key; invSort.dir=key==="name"||key==="vendor"||key==="base"?1:-1;} renderStock();}));
-  document.querySelectorAll('#invBody [data-exp]').forEach(b=>b.addEventListener("click",()=>{expanded["inv"]=!expanded["inv"]; renderStock();}));
 }
 
 function renderProfitSplit(){
   const sp=((DATA.profit||{}).split)||{};
-  const sd=sp.sd||{revenue:0,cogs:0,grossProfit:0,products:0,units:0};
-  const ot=sp.other||{revenue:0,cogs:0,grossProfit:0,products:0,units:0};
+  const sd=sp.sheet||{revenue:0,cogs:0,grossProfit:0,products:0,units:0};
+  const ot=sp.estimate||{revenue:0,cogs:0,grossProfit:0,products:0,units:0};
   document.getElementById("spSdCogs").textContent=yen(sd.cogs||0);
   document.getElementById("spSdMeta").textContent=`${num(sd.products||0)}商品 / ${num(sd.units||0)}個`;
   document.getElementById("spSdGp").textContent=yen(sd.grossProfit||0);
@@ -1484,7 +1427,7 @@ function renderProfitSplit(){
   document.getElementById("spOtRev").textContent="純売上 "+yen(ot.revenue||0);
   const bb=ot.byBrand||[]; const bEl=document.getElementById("brandBody");
   if(bEl){
-    if(!bb.length){ bEl.innerHTML=`<div class="muted">個別ブランドの販売がありません。</div>`; }
+    if(!bb.length){ bEl.innerHTML=`<div class="muted">推定原価の商品の販売はありません。</div>`; }
     else{
       let h=`<table><thead><tr><th>ブランド（推定）</th><th>仕入額（推定原価×数量）</th><th>純売上</th><th>粗利</th><th>販売数</th><th>商品数</th></tr></thead><tbody>`;
       bb.forEach(r=>{ const gp=(r.revenue||0)-(r.cogs||0);
@@ -1571,7 +1514,7 @@ function renderBrandExplorer(){
   const stockByName={}; ttItems.forEach(it=>{ if(it.title) stockByName[norm(it.title)]=(it.stock||0); });
   const brandOf=p=>((p.brand||p.vendor||"不明").trim()||"不明");
   const groups={};
-  prods.forEach(p=>{ const b=brandOf(p); const g=groups[b]||(groups[b]={brand:b,net:0,units:0,products:[]}); g.net+=p.net||0; g.units+=p.units||0; const st=stockByName[norm(p.name)]; g.products.push({name:p.name,net:p.net||0,units:p.units||0,stock:(st!=null?st:null),isSd:!!p.isSd}); });
+  prods.forEach(p=>{ const b=brandOf(p); const g=groups[b]||(groups[b]={brand:b,net:0,units:0,products:[]}); g.net+=p.net||0; g.units+=p.units||0; const st=stockByName[norm(p.name)]; g.products.push({name:p.name,net:p.net||0,units:p.units||0,stock:(st!=null?st:null)}); });
   let arr=Object.values(groups).map(g=>{ g.stock=g.products.reduce((s,x)=>s+(x.stock||0),0); g.hasStock=g.products.some(x=>x.stock!=null); g.pcount=g.products.length; g.products.sort((a,b)=>b.net-a.net); return g; }).sort((a,b)=>b.net-a.net);
   if(q) arr=arr.filter(g=>g.brand.toLowerCase().includes(q));
   if(!arr.length){ el.innerHTML=`<div class="muted">該当ブランドがありません。</div>`; return; }
@@ -1579,7 +1522,7 @@ function renderBrandExplorer(){
   arr.forEach(g=>{ const open=!!brandExpand[g.brand];
     h+=`<tr class="brow" data-b="${esc(g.brand)}" style="cursor:pointer"><td style="font-weight:600">${esc(g.brand)}</td><td>${yen(g.net)}</td><td>${num(g.units)}個</td><td>${num(g.pcount)}</td><td>${g.hasStock?num(g.stock)+"個":"—"}</td><td><span class="drillbtn">${open?"閉じる ▲":"商品を見る ▾"}</span></td></tr>`;
     if(open){ h+=`<tr><td colspan="6" style="padding:6px 8px;background:#faf9f7"><table style="margin:0"><thead><tr><th>商品</th><th>売上</th><th>販売数</th><th>在庫</th></tr></thead><tbody>`;
-      g.products.forEach(x=>{ h+=`<tr><td style="white-space:normal">${esc(x.name)}${x.isSd?'<span class="muted" style="font-size:10px"> ·SD</span>':''}</td><td>${yen(x.net)}</td><td>${num(x.units)}個</td><td>${x.stock!=null?num(x.stock)+"個":"—"}</td></tr>`; });
+      g.products.forEach(x=>{ h+=`<tr><td style="white-space:normal">${esc(x.name)}</td><td>${yen(x.net)}</td><td>${num(x.units)}個</td><td>${x.stock!=null?num(x.stock)+"個":"—"}</td></tr>`; });
       h+=`</tbody></table></td></tr>`; }
   });
   el.innerHTML=h+`</tbody></table>`;
@@ -2102,7 +2045,7 @@ function exportProductsCsv(){
   if(!DATA||!DATA.products||!DATA.products.length){ alert("先にデータを読み込んでください（『↻ 再読み込み』）。"); return; }
   const norm=s=>String(s||"").replace(/[\s　]/g,"").toLowerCase();
   const ttMap={}; ((DATA.ttStock&&DATA.ttStock.items)||[]).forEach(it=>{ if(it.title){ const k=norm(it.title); if(!(k in ttMap)) ttMap[k]={stock:it.stock,salePrice:it.salePrice}; } });
-  const srcLabel=s=>{ if(s==="estimate") return "推定(売価×係数)"; if(s==="manual-cost") return "手動入力"; if(s==="manual-none") return "0円指定"; if(s==="manual"||(s&&s.indexOf("sd")===0)) return "SD実原価"; return s||""; };
+  const srcLabel=s=>({estimate:"推定(上代×50%)",sheet:"シート原価",mixed:"一部推定"}[s]||s||"");
   const q=v=>{ v=(v==null?"":String(v)); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
   const headers=["順位","商品名","売上(円)","販売個数","注文数","販売価格(円)","原価/個(円)","原価合計(円)","粗利益(円)","粗利率(%)","原価区分","在庫数","新規顧客(人)","既存顧客(人)"];
   const rows=[headers.join(",")];
@@ -2566,7 +2509,7 @@ function renderBuySim(){
   h+='<div class="note" style="margin-top:12px"><b>参照した実績（'+esc(pick.src)+'）</b>：'
     +(st?'対象'+num(st.n)+'商品／':'')+'販売数の中央値 <b>'+med+'個</b>・平均 <b>'+avg+'個</b>・上位25% <b>'+p75+'個</b>・上位10% <b>'+p90+'個</b>'
     +(st?'・最高 <b>'+num(st.max)+'個</b>':'')+'<br>'
-    +(cost>0?'入力した原価率 <b>'+costRate.toFixed(1)+'%</b> は、この価格帯のSD実原価中央値（'+band.costRate+'%）より <b style="color:'+(costRate<=band.costRate?'#2f6f4f':'#cc3b30')+'">'+(costRate<=band.costRate?'良い条件':'不利な条件')+'</b>です。':'')
+    +(cost>0?'入力した原価率 <b>'+costRate.toFixed(1)+'%</b> は、この価格帯の実原価中央値（'+band.costRate+'%）より <b style="color:'+(costRate<=band.costRate?'#2f6f4f':'#cc3b30')+'">'+(costRate<=band.costRate?'良い条件':'不利な条件')+'</b>です。':'')
     +'</div>';
   box.innerHTML=h;
   // ===== 需要予測と推奨ロット =====
@@ -2648,7 +2591,6 @@ document.getElementById("prodSearch").addEventListener("input",()=>{expanded["pr
   const b=document.getElementById("prodCopyTsv"); if(b) b.addEventListener("click",()=>prodCopyDo("tsv")); }
 document.getElementById("newProdSearch").addEventListener("input",()=>{expanded["newp"]=false; renderNewProducts();});
 document.getElementById("repProdSearch").addEventListener("input",()=>{expanded["repp"]=false; renderRepeatProducts();});
-document.getElementById("invSearch").addEventListener("input",()=>{expanded["inv"]=false; renderStock();});
 document.getElementById("ttSearch").addEventListener("input",()=>{expanded["tt"]=false; renderTTStock();});
 { const bs=document.getElementById("brandSearch"); if(bs) bs.addEventListener("input",renderBrandExplorer); }
 // 期間比較のイベント
@@ -2660,8 +2602,7 @@ document.getElementById("ttSearch").addEventListener("input",()=>{expanded["tt"]
 document.getElementById("goalSave").addEventListener("click",()=>{ const refMonth=((DATA&&DATA.range&&DATA.range.since)||"").slice(0,7); if(!refMonth){ alert("対象月が不明です。期間を選び直してください"); return; } const v=parseInt(document.getElementById("goalInput").value,10); const g=loadGoals(); if(!v||v<=0) delete g[refMonth]; else g[refMonth]=v; saveGoals(g); document.getElementById("goalStatus").textContent="保存しました ✓"; renderProgress(); });
 document.getElementById("shAdd").addEventListener("click",addShift);
 (function(){ const sd=document.getElementById("shDate"); if(sd&&!sd.value){ sd.value=new Date(Date.now()+9*3600*1000).toISOString().slice(0,10); } })();
-document.getElementById("ovrSave").addEventListener("click",()=>{ const r=parseInt(document.getElementById("rateInput").value,10); if(r>=5&&r<=95) saveRate(r/100); loadAll(); });
-document.getElementById("ovrReset").addEventListener("click",()=>{ if(confirm("入力した原価・SD紐付け・係数をすべてリセットしますか？")){ localStorage.removeItem(COST_OVR_KEY); localStorage.removeItem(COST_MANUAL_KEY); localStorage.removeItem(COST_RATE_KEY); loadAll(); } });
+document.getElementById("ttDiffOnly").addEventListener("change",()=>{expanded["tt"]=false; renderTTStock();});
 (function(){ const m=document.getElementById("shipMonth"); if(m&&!m.value){ m.value=new Date(Date.now()+9*3600*1000).toISOString().slice(0,7); } })();
 document.getElementById("shipSaveBtn").addEventListener("click",async()=>{
   const month=document.getElementById("shipMonth").value;

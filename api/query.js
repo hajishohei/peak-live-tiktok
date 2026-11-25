@@ -8,166 +8,40 @@
 //   4. APP_SECRET で前後を包む → HMAC-SHA256 → 16進小文字
 import crypto from "crypto";
 import { blobConfigured as r2Configured } from "../lib/blob.js";
-import { SD_MASTER } from "../lib/sd_costs.js";
+import { loadSheetIndex, normName as sheetNorm } from "../lib/sheet_stock.js";
 import { LIVE_HOURS } from "../lib/live_hours.js";
 import { PURCHASES, PURCHASES_META } from "../lib/purchases.js";
-import { NAME_OVERRIDES } from "../lib/name_overrides.js";
 import { cohortAnalysis } from "../lib/cohort.js";
 import { computeForecast, computeReview, snapshotOf, isMicalleProduct, mergeSales } from "../lib/forecast.js";
 
 const API_BASE = "https://open-api.tiktokglobalshop.com";
 
-// ===== 原価マッチング（SD仕入れマスタ ↔ TikTok販売商品名） =====
-// 方針: あいまい一致に頼り切らず、(1)手動対応表 (2)商品名一致 (3)メーカー品番一致 を優先。
-//       それでも不明な商品は「売値×係数(既定50%)」で原価を仮定する。
-const NOISE_WORDS = [
-  "新作", "新色追加", "新色", "再入荷", "再々入荷", "再生産", "追加生産", "追加発注", "追加", "予約販売", "予約", "一部予約",
-  "人気アイテム", "人気商品", "売れ筋アイテム", "定番商品", "定番", "数量限定", "web限定特別価格", "web限定", "特別価格", "最終価格",
-  "skypink東京", "skypink", "each東京", "each", "セール", "送料無料", "即納", "全2色", "全3色", "全4色",
-  "春夏新作", "秋冬新作", "春新作", "秋新作", "春夏", "秋冬", "2024", "2025", "2026", "ss", "aw", "オケ", "オケージョン", "フォーマル", "セレモニー",
-  // シーズンコード連結形（"ss"/"aw"と年号が連結していると単語境界で除去できないため明示列挙）
-  "ss2024", "ss2025", "ss2026", "aw2024", "aw2025", "aw2026", "2024ss", "2025ss", "2026ss", "2024aw", "2025aw", "2026aw",
-];
-// ノイズ語の除去パターン（モジュール読込時に1回だけ構築）。
-// - 英数字のみのノイズ語（each, ss, aw, 2025 等）は「単語境界」必須の正規表現で除去する。
-//   単純な部分文字列置換だと "peach"→"p"、"dress"→"dre"、品番中の"2025" まで破壊されるため。
-// - 日本語を含むノイズ語は従来どおり部分一致で除去（長い語を先に処理して「オケージョン」より先に「オケ」が当たる事故を防ぐ）。
-const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const NOISE_PATTERNS = NOISE_WORDS
-  .slice()
-  .sort((a, b) => b.length - a.length)
-  .map((w) => (/^[0-9a-z ]+$/.test(w)
-    ? { re: new RegExp(`(?<![0-9a-z])${escRe(w)}(?![0-9a-z])`, "g"), word: null }
-    : { re: null, word: w }));
-function stripNoise(t) {
-  for (const p of NOISE_PATTERNS) {
-    if (p.re) t = t.replace(p.re, " ");
-    else t = t.split(p.word).join(" ");
+// ===== 原価（在庫管理シートの基準仕入単価） =====
+// 優先: ①シートのSKU（sku_id）②シートの商品（product_id）③シートの商品名 ④推定（上代×係数）
+const ASSUME_RATE = 0.5;
+export { applyCosts, applyTTInventory, callTT, isExpiredAuth, buildAndSaveSnapshot, getShop, getAllProducts, saveLiveDaily, loadLiveDaily, saveLiveDailyBulk, loadShippingMonthly, saveShippingMonthly, deleteShippingMonthly, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache };
+// 商品グループ（product_id → 無ければ商品名）でシートを引く
+function sheetGroup(sheet, productId, name) {
+  return (productId && sheet.byProduct.get(String(productId))) || sheet.byName.get(sheetNorm(name)) || null;
+}
+// p = { name, productId, skuUnits:{sku_id:個数}, units, listNet, net }
+function costFor(p, sheet) {
+  let total = 0, fromSheet = 0;
+  const g = sheetGroup(sheet, p.productId, p.name);
+  for (const [sku, u] of Object.entries(p.skuUnits || {})) {
+    const r = sheet.bySku.get(String(sku));
+    if (r && r.cost > 0) { total += r.cost * u; fromSheet += u; }
   }
-  return t;
-}
-function normName(s) {
-  let t = String(s || "").toLowerCase();
-  t = t.replace(/[【《≪「（(\[].*?[】》≫」）)\]]/g, " "); // 括弧グループ除去
-  t = t.replace(/[★☆◎●◆◇■□♪♡♥※→←／＼\/\\|・,，、。.！!？?＆&~〜ー\-_:：;；'"`]/g, " ");
-  t = stripNoise(t);
-  t = t.replace(/[\s　]+/g, ""); // 空白除去
-  return t;
-}
-function makerNorm(s) {
-  return String(s || "").toLowerCase().replace(/[^0-9a-z]/g, "");
-}
-function tokensOf(s) {
-  let t = String(s || "").toLowerCase();
-  t = t.replace(/[【《≪「（(\[].*?[】》≫」）)\]]/g, " ");
-  t = t.replace(/[★☆◎●◆◇■□♪♡♥※→←／＼\/\\|・,，、。.！!？?＆&~〜ー\-_:：;；'"`#＃]/g, " ");
-  const arr = t.split(/[\s　]+/).filter(Boolean).filter((w) => !NOISE_WORDS.includes(w));
-  return arr.filter((w) => w.length >= 2);
-}
-let COST_INDEX = null;
-function getCostIndex() {
-  if (COST_INDEX) return COST_INDEX;
-  const byBase = new Map();
-  const byNorm = new Map();
-  const baseSet = new Set();
-  const items = SD_MASTER.map((m) => {
-    const norm = normName(m.name);
-    const mk = makerNorm(m.maker);
-    const tks = new Set(tokensOf(m.name));
-    byBase.set(m.base, m);
-    baseSet.add(String(m.base));
-    if (norm && !byNorm.has(norm)) byNorm.set(norm, m.base);
-    return { ...m, norm, mk, tks };
-  });
-  COST_INDEX = { items, byBase, byNorm, baseSet };
-  return COST_INDEX;
-}
-// seller_sku 等のSKU文字列にSD品番(base=8桁)が含まれていれば対応付け。例: "15171630S2" → 15171630
-function baseFromSku(sku) {
-  if (!sku) return null;
-  const idx = getCostIndex();
-  const s = String(sku);
-  const runs = s.match(/\d{7,}/g) || [];
-  for (const r of runs) {
-    if (idx.baseSet.has(r)) return r;
-    for (let len = 8; len >= 7; len--) {
-      if (r.length > len) { const head = r.slice(0, len); if (idx.baseSet.has(head)) return head; }
-    }
+  let rest = (p.units || 0) - fromSheet;
+  if (rest > 0 && g && g.cost) { total += g.cost * rest; fromSheet += rest; rest = 0; }
+  if (rest > 0) {
+    // 推定原価は「上代（値引き前）」基準。上代が無い古いデータのみ実売価格で代用。
+    const base = (p.listNet && p.listNet > 0) ? p.listNet : p.net;
+    const avg = p.units ? base / p.units : 0;
+    total += Math.round(avg * ASSUME_RATE) * rest;
   }
-  return null;
-}
-function jaccard(a, b) {
-  if (!a.size || !b.size) return 0;
-  let inter = 0;
-  for (const x of a) if (b.has(x)) inter++;
-  return inter / (a.size + b.size - inter);
-}
-// 商品名(+任意でseller_sku) → {base, source, score} を返す。未一致は null。
-function matchBase(name, overrides, sku) {
-  const idx = getCostIndex();
-  if (overrides && Object.prototype.hasOwnProperty.call(overrides, name)) {
-    const v = overrides[name];
-    if (!v || v === "NONE") return { base: null, source: "manual-none", score: 1 };
-    if (idx.byBase.has(v)) return { base: v, source: "manual", score: 1 };
-  }
-  // Jev(TypeSafe)で判定した対応表。人が画面から入れた手動指定の次に優先する。
-  // scripts/match_costs_jev.mjs が生成し、確信度が高いものだけが入っている。
-  if (Object.prototype.hasOwnProperty.call(NAME_OVERRIDES, name)) {
-    const v = NAME_OVERRIDES[name];
-    if (v && idx.byBase.has(v)) return { base: v, source: "jev", score: 0.99 };
-  }
-  // seller_sku に SD品番が含まれる場合は最優先（最も確実）
-  const skuBase = baseFromSku(sku);
-  if (skuBase && idx.byBase.has(skuBase)) return { base: skuBase, source: "sd-sku", score: 1 };
-  const n = normName(name);
-  if (n && idx.byNorm.has(n)) return { base: idx.byNorm.get(n), source: "sd-name", score: 1 };
-  // メーカー品番がTikTok名に含まれる（5桁以上の英数字コードのみ・誤検出抑制）
-  for (const m of idx.items) {
-    if (m.mk && m.mk.length >= 5 && n.includes(m.mk)) return { base: m.base, source: "sd-code", score: 0.97 };
-  }
-  // 正規化名の包含
-  let best = null;
-  for (const m of idx.items) {
-    if (n.length >= 6 && m.norm.length >= 6 && (n.includes(m.norm) || m.norm.includes(n))) {
-      const sc = Math.min(n.length, m.norm.length) / Math.max(n.length, m.norm.length);
-      if (!best || sc > best.score) best = { base: m.base, source: "sd-contain", score: 0.8 * sc + 0.1 };
-    }
-  }
-  if (best) return best;
-  // トークン重なり（保守的しきい値）
-  const tks = new Set(tokensOf(name));
-  let bj = 0, bb = null;
-  for (const m of idx.items) {
-    const j = jaccard(tks, m.tks);
-    if (j > bj) { bj = j; bb = m.base; }
-  }
-  if (bb && bj >= 0.5) return { base: bb, source: "sd-auto", score: bj };
-  return null;
-}
-export { matchBase, normName, getCostIndex, applyCosts, applyTTInventory, baseFromSku, callTT, isExpiredAuth, buildAndSaveSnapshot, getShop, getAllProducts, saveLiveDaily, loadLiveDaily, saveLiveDailyBulk, loadShippingMonthly, saveShippingMonthly, deleteShippingMonthly, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache };
-function manualCostFor(name, manualCosts) {
-  if (!manualCosts) return null;
-  const v = manualCosts[name];
-  if (v === "" || v == null) return null;
-  const n = Number(v);
-  return (isFinite(n) && n >= 0) ? n : null;
-}
-function unitCostFor(p, overrides, manualCosts, rate) {
-  const idx = getCostIndex();
-  const mc = manualCostFor(p.name, manualCosts);
-  if (mc != null) return { unit: mc, source: "manual-cost", score: 1, base: null, sdName: "", vendor: "" };
-  const mt = matchBase(p.name, overrides, p.sellerSku);
-  if (mt && mt.base && idx.byBase.has(mt.base)) {
-    const m = idx.byBase.get(mt.base);
-    return { unit: m.cost, source: mt.source, score: mt.score, base: m.base, sdName: m.name, vendor: m.vendor };
-  }
-  // 推定原価は「実売価格」ではなく「上代（値引き前）」を基準にする。
-  // 自社クーポン等の値引きで実売価格が下がっても原価は変わらないはずなので。
-  // 上代データが無い（listNetが0＝このフィールド追加より前に取り込んだ過去分など）場合のみ、
-  // 従来通り実売価格(net)にフォールバックする。
-  const base = (p.listNet && p.listNet > 0) ? p.listNet : p.net;
-  const avg = p.units ? base / p.units : 0;
-  return { unit: Math.round(avg * rate), source: "estimate", score: 0, base: null, sdName: "", vendor: "" };
+  const source = fromSheet === 0 ? "estimate" : (rest > 0 ? "mixed" : "sheet");
+  return { total: Math.round(total), unit: p.units ? Math.round(total / p.units) : (g && g.cost) || 0, source };
 }
 
 function calcSign(path, params, bodyStr, secret) {
@@ -418,7 +292,7 @@ function peekRefundCache(shopCipher) {
 // 過去注文を1ファイルに「冷凍保存」し、毎回は直近のみAPI取得して合体する。
 const LOOKBACK_DAYS = 400;          // スナップショット未設定時のフル取得日数
 const COLD_INIT_DAYS = 90;          // H-1: スナップショット不在の初回は直近この日数だけ取得（フル400日はHobbyでタイムアウトするため）。全期間は /api/snapshot（履歴を更新）で後追い構築。
-const SNAPSHOT_SCHEMA = 3;          // H-5: trimOrderの構造版数（tt_funded/user_id/buyer_name を含む=2、list_total(上代)を含む=3）。古い版数のスナップショットは再構築を促す。
+const SNAPSHOT_SCHEMA = 4;          // H-5: trimOrderの構造版数（tt_funded/user_id/buyer_name を含む=2、list_total(上代)を含む=3、product_id/sku_id(シート原価の照合用)を含む=4）。古い版数のスナップショットは再構築を促す。
 const SNAPSHOT_OVERLAP_DAYS = 1;    // 直近の状態変化(キャンセル等)を取りこぼさない重複日数
 const REFRESH_MIN_DAYS = 45;        // 直近この日数は毎回再取得し、最新項目(TT負担クーポン等)で上書き
 const ROLL_THRESHOLD_SEC = 6 * 3600; // 基準日がこれ以上前なら自動ロール（前進）して保存
@@ -454,6 +328,8 @@ function trimOrder(o) {
       product_name: li.product_name || li.sku_name || "(商品名なし)",
       sale_price: Number(li.sale_price || 0) || 0,
       seller_sku: li.seller_sku || li.sku_id || "",
+      product_id: li.product_id || "",
+      sku_id: li.sku_id || "",
     })),
   };
 }
@@ -921,7 +797,7 @@ function normProducts(raw) {
         const q = Array.isArray(inv) ? inv.reduce((a, x) => a + (Number(x.quantity ?? x.available_stock ?? 0) || 0), 0) : (Number(s.stock_quantity ?? 0) || 0);
         const pr = s.price || {};
         const price = Number(pr.sale_price ?? pr.tax_exclusive_price ?? pr.amount ?? pr.original_price ?? 0) || 0;
-        stock += q; sk.push({ sellerSku: s.seller_sku || s.sku_id || "", stock: q, price });
+        stock += q; sk.push({ skuId: String(s.id || s.sku_id || ""), sellerSku: s.seller_sku || s.sku_id || "", stock: q, price });
       }
     }
     const img = (p.main_images && p.main_images[0] && (p.main_images[0].thumb_urls || p.main_images[0].urls) || [])[0] || "";
@@ -1084,8 +960,10 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
       const _rfShare = (rf > 0 && _liSum > 0) ? (_rawSp / _liSum) * rf : 0; // この明細に按分した返金額
       const sp = _rawSp * _fac - _rfShare;
       const listSp = _rawSp * _listFac; // この明細の上代按分額（原価推定専用。返金があっても原価は減らさない）
-      const p = byProduct[name] || (byProduct[name] = { net: 0, listNet: 0, units: 0, _orders: new Set(), _new: new Set(), _exist: new Set(), sellerSku: "" });
+      const p = byProduct[name] || (byProduct[name] = { net: 0, listNet: 0, units: 0, _orders: new Set(), _new: new Set(), _exist: new Set(), sellerSku: "", productId: "", skuUnits: {} });
       if (!p.sellerSku && (li.seller_sku || li.sku_id)) p.sellerSku = String(li.seller_sku || li.sku_id);
+      if (!p.productId && li.product_id) p.productId = String(li.product_id);
+      if (li.sku_id) p.skuUnits[li.sku_id] = (p.skuUnits[li.sku_id] || 0) + 1;
       p.net += sp; p.listNet += listSp; p.units += 1; p._orders.add(o.id);
       if (k) { if (isNewCust) p._new.add(k); else p._exist.add(k); }
       const pc = prodCancel[name] || (prodCancel[name] = { ordered: 0, cancelled: 0 }); pc.ordered += 1;
@@ -1096,7 +974,7 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
   const toArr = (m) => Object.entries(m).map(([name, v]) => ({
     name, net: Math.round(v.net), listNet: Math.round(v.listNet || 0), units: v.units, orders: v._orders.size,
     newBuyers: v._new ? v._new.size : 0, existBuyers: v._exist ? v._exist.size : 0,
-    sellerSku: v.sellerSku || "",
+    sellerSku: v.sellerSku || "", productId: v.productId || "", skuUnits: v.skuUnits || {},
   })).sort((a, b) => b.net - a.net);
   const products = toArr(byProduct);
   const newCustomerProducts = toArr(newProd);
@@ -1312,12 +1190,6 @@ function summarizePurchases(sinceStr, untilStr) {
     byVendor, byMonthAll, detail: detail.slice(0, 500),
   };
 }
-// 原価ソースがSD仕入れ由来か（請求書照合用の分類）。
-// sd-*（SDマスタにマッチ）と manual（手動でSD品番に対応付け）は SD原価。
-// estimate（売価×係数）/ manual-cost（手入力の他社原価）/ manual-none は その他ブランド。
-function isSdSource(s) {
-  return /^sd-/.test(String(s || "")) || s === "manual";
-}
 // 商品名から「ブランド名」を推定（非SD＝個別ブランド用。あくまで推定）。
 // 1) 【】（）［］ などの注記を除去 2) よく出るブランド表記を優先抽出 3) ラテン語ブランド語 4) 先頭の意味語 5) 不明
 const BRAND_HINTS = [
@@ -1339,127 +1211,90 @@ function brandFromTitle(title) {
   if (jp) return jp[1];
   return "ブランド不明";
 }
-// 集計結果に原価・粗利・在庫をマージ（破壊的にaggを更新）。
-function applyCosts(agg, allOrders, overrides, manualCosts, rate) {
-  const idx = getCostIndex();
+// 集計結果に原価・粗利をマージ（破壊的にaggを更新）。原価の出どころで「シート」と「推定」に分けて集計。
+function applyCosts(agg, sheet) {
   let revenue = 0, cogs = 0; const srcCount = {};
-  // 請求書照合用: SD仕入れ分とその他ブランド分の原価・売上・粗利を分離
-  let sdRevenue = 0, sdCogs = 0, sdProducts = 0, sdUnits = 0;
-  let otherRevenue = 0, otherCogs = 0, otherProducts = 0, otherUnits = 0;
-  const otherByBrand = {}; // 個別ブランド: brand -> {revenue,cogs,units,products}
+  const S = { revenue: 0, cogs: 0, products: 0, units: 0 }, E = { revenue: 0, cogs: 0, products: 0, units: 0 };
+  const byBrand = {}; const unitByName = {};
   for (const p of agg.products) {
-    const c = unitCostFor(p, overrides, manualCosts, rate);
-    p.costUnit = c.unit;
-    p.costTotal = c.unit * p.units;
+    const c = costFor(p, sheet);
+    p.costUnit = c.unit; p.costTotal = c.total;
     p.grossProfit = p.net - p.costTotal;
     p.margin = p.net ? p.grossProfit / p.net : 0;
     p.costSource = c.source;
-    p.matchScore = Math.round((c.score || 0) * 100) / 100;
-    p.matchedBase = c.base;
-    p.matchedSdName = c.sdName;
-    p.vendor = c.vendor;
-    p.isSd = isSdSource(c.source);
+    p.brand = brandFromTitle(p.name);
+    unitByName[p.name] = c;
+    delete p.skuUnits;
     revenue += p.net; cogs += p.costTotal;
-    if (p.isSd) { sdRevenue += p.net; sdCogs += p.costTotal; sdProducts += 1; sdUnits += p.units; }
-    else {
-      otherRevenue += p.net; otherCogs += p.costTotal; otherProducts += 1; otherUnits += p.units;
-      const brand = brandFromTitle(p.name); p.brand = brand;
-      const g = otherByBrand[brand] || (otherByBrand[brand] = { brand, revenue: 0, cogs: 0, units: 0, products: 0 });
+    const T = c.source === "estimate" ? E : S;
+    T.revenue += p.net; T.cogs += p.costTotal; T.products += 1; T.units += p.units;
+    if (c.source === "estimate") {
+      const g = byBrand[p.brand] || (byBrand[p.brand] = { brand: p.brand, revenue: 0, cogs: 0, units: 0, products: 0 });
       g.revenue += p.net; g.cogs += p.costTotal; g.units += p.units; g.products += 1;
     }
     srcCount[c.source] = (srcCount[c.source] || 0) + 1;
   }
   for (const list of [agg.newCustomerProducts || [], agg.repeatCustomerProducts || []]) {
     for (const p of list) {
-      const c = unitCostFor(p, overrides, manualCosts, rate);
+      const c = unitByName[p.name] || costFor(p, sheet);
       p.costUnit = c.unit; p.costTotal = c.unit * p.units;
       p.grossProfit = p.net - p.costTotal; p.margin = p.net ? p.grossProfit / p.net : 0;
       p.costSource = c.source;
     }
   }
+  const fin = (x) => ({ ...x, grossProfit: x.revenue - x.cogs });
   agg.profit = {
-    revenue, cogs, grossProfit: revenue - cogs, grossMargin: revenue ? (revenue - cogs) / revenue : 0, assumeRate: rate, sources: srcCount,
-    // 請求書照合用の原価内訳
-    split: {
-      sd: { revenue: sdRevenue, cogs: sdCogs, grossProfit: sdRevenue - sdCogs, products: sdProducts, units: sdUnits },
-      other: { revenue: otherRevenue, cogs: otherCogs, grossProfit: otherRevenue - otherCogs, products: otherProducts, units: otherUnits,
-        byBrand: Object.values(otherByBrand).sort((a, b) => b.cogs - a.cogs) },
-    },
+    revenue, cogs, grossProfit: revenue - cogs, grossMargin: revenue ? (revenue - cogs) / revenue : 0, assumeRate: ASSUME_RATE, sources: srcCount,
+    split: { sheet: fin(S), estimate: { ...fin(E), byBrand: Object.values(byBrand).sort((a, b) => b.cogs - a.cogs) } },
   };
-  // 在庫: 全期間(取得範囲内)の販売個数をbase単位で集計 → 仕入数量累計 − 純販売数
-  const EXC = new Set(["CANCELLED", "UNPAID"]);
-  const unitsByName = {};
-  for (const o of allOrders) {
-    const st = o.status || o.order_status || "";
-    if (EXC.has(st)) continue;
-    for (const li of (o.line_items || [])) {
-      const nm = li.product_name || li.sku_name || "(商品名なし)";
-      const e = unitsByName[nm] || (unitsByName[nm] = { units: 0, sku: "" });
-      e.units += 1;
-      if (!e.sku && (li.seller_sku || li.sku_id)) e.sku = String(li.seller_sku || li.sku_id);
-    }
-  }
-  const soldByBase = {};
-  const unmatchedSales = [];
-  for (const nm of Object.keys(unitsByName)) {
-    const e = unitsByName[nm];
-    const mt = matchBase(nm, overrides, e.sku);
-    if (mt && mt.base) soldByBase[mt.base] = (soldByBase[mt.base] || 0) + e.units;
-    else unmatchedSales.push({ name: nm, units: e.units });
-  }
-  unmatchedSales.sort((a, b) => b.units - a.units);
-  agg.inventory = idx.items.map((m) => {
-    const sold = soldByBase[m.base] || 0;
-    return { base: m.base, name: m.name, vendor: m.vendor, maker: m.maker, cost: m.cost, purchased: m.qty, sold, stock: m.qty - sold };
-  }).sort((a, b) => b.stock - a.stock);
   agg.costMeta = {
-    rate,
+    rate: ASSUME_RATE,
     totalProducts: agg.products.length,
-    matchedProducts: agg.products.filter((p) => p.costSource !== "estimate" && p.costSource !== "manual-none").length,
+    matchedProducts: agg.products.filter((p) => p.costSource !== "estimate").length,
     sources: srcCount,
-    unmatchedSales: unmatchedSales.slice(0, 50),
+    sheet: { updatedAt: sheet.updatedAt, skus: sheet.count },
   };
 }
 
-// TikTok実在庫(商品)に原価・粗利をマッチして agg.ttStock を作る。
 // セラーセンターで「表示中（販売可能）」の商品か。停止/下書き/削除/凍結/審査中などは非表示として除外。
 function isShownStatus(s) {
   const x = String(s || "").toUpperCase();
   if (!x) return true; // 不明は安全側で含める
   return !/(DEACTIV|DRAFT|DELET|FREEZE|FROZEN|SUSPEND|PENDING|FAIL|REVIEW|BANNED|REMOV|OFFLINE|UNLIST)/.test(x);
 }
-function applyTTInventory(agg, ttProducts, overrides, manualCosts, rate) {
-  const idx = getCostIndex();
+// TikTok実在庫（商品）に、シートの原価・帳簿在庫を合わせて agg.ttStock を作る。
+function applyTTInventory(agg, ttProducts, sheet) {
   const all = ttProducts || [];
   const shown = all.filter((p) => isShownStatus(p.status)); // 非表示商品は在庫に反映しない
   const items = shown.map((p) => {
-    const prices = (p.skus || []).map((s) => s.price).filter((x) => x > 0);
+    const skus = p.skus || [];
+    const prices = skus.map((s) => s.price).filter((x) => x > 0);
     const salePrice = prices.length ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length) : null;
-    const skuStr = (p.skus || []).map((s) => s.sellerSku).filter(Boolean).join(" ");
-    let cost = null, costSource = "estimate", base = null, vendor = "";
-    const mc = manualCostFor(p.title, manualCosts);
-    if (mc != null) {
-      cost = mc; costSource = "manual-cost";
-    } else {
-      const mt = matchBase(p.title, overrides, skuStr);
-      if (mt && mt.base && idx.byBase.has(mt.base)) {
-        const m = idx.byBase.get(mt.base);
-        cost = m.cost; costSource = mt.source; base = m.base; vendor = m.vendor;
-      } else if (salePrice) {
-        cost = Math.round(salePrice * rate); // 未マッチは販売価格×係数で推定
-      }
+    const g = sheetGroup(sheet, p.id, p.title);
+    let stockValue = 0, valued = 0, bookStock = null, costs = [];
+    for (const s of skus) {
+      const r = s.skuId ? sheet.bySku.get(s.skuId) : null;
+      const c = (r && r.cost > 0) ? r.cost : (g && g.cost) || null;
+      if (c != null) { costs.push(c); stockValue += c * (s.stock || 0); valued += 1; }
+      if (r) bookStock = (bookStock || 0) + (Number(r.bookStock) || 0);
     }
+    if (bookStock == null && g) bookStock = g.bookStock;
+    let cost = costs.length ? Math.round(costs.reduce((a, b) => a + b, 0) / costs.length) : null;
+    let costSource = cost != null ? "sheet" : "estimate";
     const stock = (typeof p.stock === "number") ? p.stock : null;
-    const stockValue = (cost != null && stock != null) ? cost * stock : null;
+    if (cost == null && salePrice) { cost = Math.round(salePrice * ASSUME_RATE); }
+    if (!valued) stockValue = (cost != null && stock != null) ? cost * stock : null;
     const margin = (salePrice && cost != null) ? (salePrice - cost) / salePrice : null;
-    return { id: p.id, title: p.title, status: p.status, link: p.link, image: p.image, stock, skus: p.skus || [], salePrice, cost, costSource, base, vendor, stockValue, margin };
+    const diff = (stock != null && bookStock != null) ? stock - bookStock : null;
+    return { id: p.id, title: p.title, status: p.status, link: p.link, image: p.image, stock, bookStock, diff, skus, salePrice, cost, costSource, stockValue, margin };
   }).sort((a, b) => (b.stock || 0) - (a.stock || 0));
-  const totalStock = items.reduce((s, x) => s + (x.stock || 0), 0);
-  const totalStockValue = items.reduce((s, x) => s + (x.stockValue || 0), 0);
-  const matched = items.filter((x) => x.costSource !== "estimate").length;
+  const sum = (f) => items.reduce((s, x) => s + (x[f] || 0), 0);
   agg.ttStock = {
-    available: true, count: items.length, totalStock, totalStockValue, matched,
+    available: true, count: items.length, totalStock: sum("stock"), totalStockValue: sum("stockValue"),
+    totalBookStock: sum("bookStock"), diffItems: items.filter((x) => x.diff).length,
+    matched: items.filter((x) => x.costSource !== "estimate").length,
     activeCount: items.length, hiddenExcluded: all.length - shown.length, totalAll: all.length,
+    sheet: { updatedAt: sheet.updatedAt, skus: sheet.count },
     items,
   };
 }
@@ -1628,13 +1463,11 @@ export default async function handler(req, res) {
     const agg = aggregate(allOrders, R.ge, R.lt, refunds.byOrder);
     // agg.returns は選択期間の注文に紐づく返金（aggregate内で算出）。全期間の合計は参考情報として保持。
     agg.refundInfo = { completed: refunds.completed, total: refunds.total, allTimeAmount: refunds.refundTotal || 0, allTimeOrders: refunds.refundOrders || 0, error: refunds.error, refundsApplied };
-    const overrides = (body && body.costOverrides) || {};
-    const manualCosts = (body && body.manualCosts) || {};
-    const rate = (body && typeof body.assumeRate === "number" && body.assumeRate > 0 && body.assumeRate < 1) ? body.assumeRate : 0.5;
     // 比較モード: 重い在庫取得(getAllProducts)と仕入台帳を省き、売上・顧客・返金・粗利・配信は保持して高速化。
     const skipInv = !!(body && body.compare);
     if (!light) {
-      applyCosts(agg, allOrders, overrides, manualCosts, rate);
+      const sheet = await loadSheetIndex();
+      applyCosts(agg, sheet);
       // 送料コスト（エンコントロ請求書・月次手入力）を粗利から差し引く
       try {
         const shipMonthly = await loadShippingMonthly();
@@ -1650,7 +1483,7 @@ export default async function handler(req, res) {
         // TikTok Shop 実在庫（商品権限が必要。失敗してもダッシュボード本体は表示）
         try {
           const ttp = await getAllProducts(env, shop.cipher);
-          applyTTInventory(agg, ttp, overrides, manualCosts, rate);
+          applyTTInventory(agg, ttp, sheet);
         } catch (e) {
           agg.ttStock = { available: false, error: String((e && e.message) || e), code: (e && e.ttcode) || null };
         }

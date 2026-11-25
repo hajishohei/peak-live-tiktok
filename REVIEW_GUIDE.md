@@ -40,7 +40,7 @@
 - デプロイ：フォルダ内 `deploy.command` をダブルクリック（`vercel --prod`）。
 - 静的検証：`node --check api/query.js`。フロントJSは `<script>` を抽出して構文チェック。
 - 本番診断（GET・読取専用）：`/api/query?debug=live`（配信データ）、`/api/live_ingest?list=1`（保存済み配信時間）。
-- データ生成：`node scripts/build_costs.js` / `build_livehours.js` / `build_purchases.js`（出力は `lib/`）。
+- データ生成：`build_livehours.js` / `build_purchases.js`（出力は `lib/`）。
 
 ## 既知の制約（バグではない・設計判断）
 - 非SDブランドの「仕入れ実績（何個・いつ・いくら）」は未整備（商品DB化は方針決め待ち）。現状の個別ブランド原価は販売×推定原価。

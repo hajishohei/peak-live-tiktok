@@ -4,7 +4,9 @@
 新しいセッションを始めるときは、このフォルダ（`peak-live-tiktok`）を接続し、
 **「PROGRESS.md を読んで続きをやって」** と指示すれば引き継げます。
 
-最終更新: 2026-06-19
+最終更新: 2026-11-25
+
+> **2026-11-25**: 原価・帳簿在庫を在庫管理シートに一本化（詳細は `原価在庫_設計書.md` 第10版）。本番は Cloudflare Workers（https://peak-live-tiktok.harbor-live.workers.dev）。下のVercel記述は履歴。
 
 ---
 
