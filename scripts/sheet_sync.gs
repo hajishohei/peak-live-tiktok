@@ -1,8 +1,8 @@
 // 在庫管理シート → PeaK TOKYO ダッシュボード 自動送信（Google Apps Script）
 // 置き場所: 「BC choice 在庫管理表（API連携用）」→ 拡張機能 → Apps Script
 // 準備: プロジェクトの設定 → スクリプト プロパティ に SHEET_SYNC_KEY（Cloudflare の同名シークレットと同じ値）
-// 初回だけ setup() を実行 → 1時間ごとに pushToDashboard() が動く
-const DASH_URL = "https://peak-live-tiktok.harbor-live.workers.dev/api/sheet_sync";
+// 初回だけ setupDashboardSync() を実行 → 1時間ごとに pushToDashboard() が動く
+const PEAK_DASH_URL = "https://peak-live-tiktok.harbor-live.workers.dev/api/sheet_sync";
 
 function pushToDashboard() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -31,7 +31,7 @@ function pushToDashboard() {
 
   const key = PropertiesService.getScriptProperties().getProperty("SHEET_SYNC_KEY");
   if (!key) throw new Error("スクリプト プロパティ SHEET_SYNC_KEY が未設定です");
-  const res = UrlFetchApp.fetch(DASH_URL, {
+  const res = UrlFetchApp.fetch(PEAK_DASH_URL, {
     method: "post", contentType: "application/json", muteHttpExceptions: true,
     headers: { "x-sync-key": key },
     payload: JSON.stringify({ updatedAt: Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy-MM-dd'T'HH:mm"), rows: rows }),
@@ -40,7 +40,7 @@ function pushToDashboard() {
   if (res.getResponseCode() !== 200) throw new Error("送信失敗: " + res.getContentText());
 }
 
-function setup() {
+function setupDashboardSync() {
   ScriptApp.getProjectTriggers().forEach((t) => { if (t.getHandlerFunction() === "pushToDashboard") ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger("pushToDashboard").timeBased().everyHours(1).create();
   pushToDashboard();
