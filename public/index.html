@@ -308,6 +308,21 @@ th { top:var(--stickyTop,0px); }
       <div class="kpi"><div class="label">販売個数</div><div class="val" id="kpiUnits">—</div></div>
       <div class="kpi"><div class="label">発送前キャンセル</div><div class="val" id="kpiCancel">—</div><div class="delta" id="kpiCancelD">売上には未計上</div></div>
     </div>
+    <div class="card" id="bdCard" style="padding:14px 18px">
+      <h2>🧭 売上の内訳（どこから売れたか）</h2>
+      <div id="bdBody" class="muted" style="font-size:13px">読み込み中…</div>
+    </div>
+    <div class="card" id="slCard" style="padding:14px 18px">
+      <h2>📒 事業部の売上管理シート用（月次明細）</h2>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px">
+        <label>月 <input type="month" id="slMonth" style="font-size:13px"></label>
+        <button class="mini primary" id="slLoadBtn" onclick="slLoad()">集計する</button>
+        <button class="mini" id="slCopyBtn" onclick="slCopy()" disabled>シートに貼る形でコピー</button>
+        <button class="mini" id="slCsvBtn" onclick="slCsv()" disabled>CSVをダウンロード</button>
+      </div>
+      <div id="slBody" class="muted" style="font-size:13px;margin-top:8px">月を選んで「集計する」を押してください。</div>
+      <p class="note" style="margin:6px 0 0;font-size:11.5px">売上管理シート「R8 随時売上」のA〜L列（返品／日付／購入者／ブランド／商品名／サイズ／色／注文数／金額(税込)／TikTok負担／仕入れ価格／値引き）と同じ並びです。金額(税込)＋TikTok負担の合計が、このツールの売上と一致します。キャンセル・未払いの注文と返品された商品は入りません。</p>
+    </div>
     <div class="kpis" id="kpis2" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi"><div class="label">返品・返金済み</div><div class="val" id="kpiRefund" style="color:#cc3b30">—</div><div class="delta" id="kpiRefundD">売上から差引済</div></div>
       <div class="kpi"><div class="label">新規購入割合</div><div class="val" id="kpiNewRatio">—</div><div class="delta" id="kpiNewRatioD">初回注文 ÷ 注文数</div></div>
@@ -1113,6 +1128,7 @@ async function loadAll(){
 function renderOverview(){
   const t=DATA.totals;
   document.getElementById("kpiSales").textContent=yen(t.sales);
+  try{ bdLoad(); }catch(e){}
   const refAmt=t.refundedAmt||0; const ttF=t.ttFunded||0;
   { let parts=[];
     if(ttF) parts.push(`TT負担クーポン ${yk(ttF)} 込み`);
@@ -3094,6 +3110,69 @@ function vdRenderList(){
   // タブを開いたとき・期間が変わったときに読み込む
   setInterval(()=>{ const pn=document.getElementById("panel-video"); if(!pn||!pn.classList.contains("active")||vdBusy) return; const p=lvPeriod(); if(p.since+"_"+p.until!==vdKey) vdLoad(); },1500);
 })();
+/* ===== 概要：売上の内訳（TikTokの分析データ：LIVE／動画／商品カード） ===== */
+let bdKey="";
+async function bdLoad(){
+  if(!DATA||!DATA.range) return; const r=DATA.range, key=r.since+"_"+r.until; if(key===bdKey) return; bdKey=key;
+  const el=document.getElementById("bdBody"); if(!el) return; el.textContent="読み込み中…";
+  let b=null;
+  for(let i=0;i<3&&!(b&&b.ok);i++){ try{ b=await fetch(`/api/live_analytics?mode=breakdown&since=${r.since}&until=${r.until}`,{credentials:"include"}).then(x=>x.json()); }catch(e){} if(!(b&&b.ok)) await new Promise(z=>setTimeout(z,4000)); }
+  if(bdKey!==key) return;
+  if(!(b&&b.ok)){ el.textContent="内訳を取得できませんでした（TikTokの分析データ）"; return; }
+  const g=b.gmv, sales=(DATA.totals&&DATA.totals.sales)||0, other=Math.max(0,g.total-g.live-g.video-g.productCard);
+  const rows=[["LIVE経由","LIVE配信の商品から購入",g.live],["動画経由","動画（自社・アフィリエイト）がきっかけの購入",g.video],["商品カード経由","ショップタブ・検索・おすすめ等の商品ページから購入",g.productCard]];
+  if(other>0) rows.push(["その他","上の3つに分類されない分",other]);
+  const tot=g.total||1;
+  el.className=""; el.innerHTML=`<table><thead><tr><th>経由</th><th style="text-align:right">GMV（TikTok分析）</th><th style="text-align:right">構成比</th><th style="text-align:right">売上に当てはめた額</th><th>中身</th></tr></thead><tbody>${rows.map(x=>`<tr><td><b>${x[0]}</b></td><td>${yen(x[2])}</td><td>${(x[2]/tot*100).toFixed(1)}%</td><td>${yen(sales*x[2]/tot)}</td><td style="white-space:normal;text-align:left;font-size:12px">${x[1]}</td></tr>`).join("")}
+  <tr style="font-weight:700;background:#f2f1ed"><td>合計</td><td>${yen(g.total)}</td><td>100%</td><td>${yen(sales)}</td><td></td></tr></tbody></table>
+  <p class="note" style="margin:6px 0 0;font-size:11.5px">GMVはセラーセンター「分析」と同じTikTokの集計です（GMVの細かい定義はTikTok側のもので、上の「売上」とは一致しません）。「売上に当てはめた額」は、上の「売上」をGMVの構成比で分けた目安です。経由の判定はTikTokが行っており、注文管理CSVの「注文チャネル」とは数え方が異なります（詳しくは「動画分析」タブ）。</p>`;
+}
+/* ===== 事業部の売上管理シート用 月次明細（/api/query mode:sales_lines） ===== */
+let SL=null;
+(function(){ const el=document.getElementById("slMonth"); if(el){ const d=new Date(Date.now()+9*3600e3); d.setUTCDate(0); el.value=d.toISOString().slice(0,7); } })();
+async function slLoad(){
+  const m=document.getElementById("slMonth").value; const el=document.getElementById("slBody"); if(!m) return;
+  el.className="muted"; el.textContent="集計中…"; SL=null; document.getElementById("slCopyBtn").disabled=true; document.getElementById("slCsvBtn").disabled=true;
+  let j=null;
+  for(let i=0;i<3&&!(j&&j.ok);i++){ try{ j=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"sales_lines",month:m})}).then(x=>x.json()); }catch(e){} if(!(j&&j.ok)) await new Promise(z=>setTimeout(z,3000)); }
+  if(!(j&&j.ok)){ el.textContent="集計できませんでした："+((j&&j.error)||"通信エラー"); return; }
+  SL=j; document.getElementById("slCopyBtn").disabled=!j.rows.length; document.getElementById("slCsvBtn").disabled=!j.rows.length;
+  const today=new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
+  const fixed=today>=j.closeDate;
+  const warn=[];
+  if(j.unpaid.count) warn.push(`未払いの注文が${j.unpaid.count}件（${yen(j.unpaid.amount)}）あります。支払われるとこの月の売上に加わります。`);
+  if(!fixed) warn.push(`まだ確定前です（${j.closeDate} に確定）。それまでは支払い・返品で数字が動きます。事業部の月次数値は確定日以降の数字を使ってください。`);
+  if(j.diff) warn.push(`明細の合計とツールの売上に${yen(Math.abs(j.diff))}の差があります（一部返金・端数の配分）。月次の数値はツールの売上（${yen(j.toolSales)}）を正としてください。`);
+  if(j.refundError) warn.push("返品データを取得できませんでした。返品分が引かれていない可能性があります。時間をおいて再度集計してください。");
+  if(j.approxOrders) warn.push(`${j.approxOrders}件の注文は明細の割引額が取れず、金額(税込)とTikTok負担を比率で分けています（合計は正しい）。`);
+  const amt=j.rows.reduce((a,r)=>a+r.amount,0), tt=j.rows.reduce((a,r)=>a+r.tt,0);
+  el.className="";
+  el.innerHTML=`<div style="display:flex;gap:18px;flex-wrap:wrap;margin:4px 0 8px">
+    <div><div class="muted" style="font-size:11.5px">売上（${esc(j.month)}）</div><div style="font-size:20px;font-weight:700">${yen(j.toolSales)}</div><div style="font-size:11.5px">${fixed?"✅ 確定":"⏳ 速報（"+esc(j.closeDate)+" 確定）"}</div></div>
+    <div><div class="muted" style="font-size:11.5px">I列 金額(税込)</div><div style="font-size:16px">${yen(amt)}</div></div>
+    <div><div class="muted" style="font-size:11.5px">J列 TikTok負担</div><div style="font-size:16px">${yen(tt)}</div></div>
+    <div><div class="muted" style="font-size:11.5px">明細 / 注文</div><div style="font-size:16px">${j.rows.length}行 / ${j.orders}件</div></div>
+  </div>
+  ${warn.length?`<ul style="margin:0 0 4px 18px;padding:0;color:#a15c00;font-size:12.5px">${warn.map(w=>`<li>${esc(w)}</li>`).join("")}</ul>`:""}
+  <p class="muted" style="font-size:11.5px;margin:4px 0 0">集計日時 ${esc(new Date(j.generatedAt).toLocaleString("ja-JP"))}</p>`;
+}
+function slMatrix(){
+  return SL.rows.map(r=>[r.returned,r.date,r.buyer,r.brand,r.product,r.size,r.color,r.qty,r.amount,r.tt,r.cost,r.sellerDiscount||""]);
+}
+async function slCopy(){
+  if(!SL) return;
+  const tsv=slMatrix().map(r=>r.map(v=>String(v).replace(/[\t\n\r]/g," ")).join("\t")).join("\n");
+  try{ await navigator.clipboard.writeText(tsv); alert(`${SL.rows.length}行をコピーしました。売上管理シートのA列（返品）の位置に貼り付けてください。`); }
+  catch(e){ alert("コピーできませんでした。CSVをダウンロードしてください。"); }
+}
+function slCsv(){
+  if(!SL) return;
+  const head=["返品","日付","購入者","ブランド","商品名","サイズ","色","注文数","金額(税込)","TikTok負担","仕入れ価格","値引き","注文ID"];
+  const q=v=>{ const s=String(v); return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s; };
+  const lines=[head].concat(SL.rows.map(r=>[...slMatrix()[SL.rows.indexOf(r)],r.orderId])).map(r=>r.map(q).join(","));
+  const blob=new Blob(["\ufeff"+lines.join("\r\n")],{type:"text/csv"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`売上明細_${SL.month}.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
 loadAll();
 fcLoad();
 lvBoot();   // LIVE分析は待たずに並行で読み込む（タブを開いたときには揃っている状態にする）

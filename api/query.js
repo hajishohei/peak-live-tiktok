@@ -12,6 +12,7 @@ import { loadSheetIndex, normName as sheetNorm } from "../lib/sheet_stock.js";
 import { LIVE_HOURS } from "../lib/live_hours.js";
 import { PURCHASES, PURCHASES_META } from "../lib/purchases.js";
 import { cohortAnalysis } from "../lib/cohort.js";
+import { orderAmount, numF, ttFundedDiscount, sellerAmount, refundDeduction, netSales, productPaid, ttProductDiscount, lineSales, setReturnedLines, returnedLineIds } from "../lib/sales.js";
 import { computeForecast, computeReview, snapshotOf, isMicalleProduct, mergeSales } from "../lib/forecast.js";
 
 const API_BASE = "https://open-api.tiktokglobalshop.com";
@@ -263,7 +264,7 @@ async function getRefundsByOrder(env, shopCipher) {
   const now = Math.floor(Date.now() / 1000);
   const ge = now - LOOKBACK_DAYS * 24 * 3600;
   const lt = now + 24 * 3600;
-  let byOrder = {}, completed = 0, total = 0, refundTotal = 0, err = null;
+  let byOrder = {}, linesByOrder = {}, completed = 0, total = 0, refundTotal = 0, err = null;
   try {
     const list = await fetchReturns(env, shopCipher, ge, lt);
     for (const r of list) {
@@ -273,12 +274,21 @@ async function getRefundsByOrder(env, shopCipher) {
       const oid = String(r.order_id || r.orderId || (r.order && r.order.id) || "");
       const amt = pickAmount(r.refund_amount || r.refund || r.refund_total || r);
       if (amt > 0) { if (oid) byOrder[oid] = (byOrder[oid] || 0) + amt; completed += 1; refundTotal += amt; }
+      // 返品された明細ID（明細単位で売上から引くため）
+      const rl = r.return_line_items || r.line_items || [];
+      for (const x of rl) { const lid = String(x.order_line_item_id || x.line_item_id || ""); if (oid && lid) (linesByOrder[oid] = linesByOrder[oid] || []).push(lid); }
     }
   } catch (e) { err = String((e && e.message) || e); }
   // 締め済みの月の返金額（APIの400日を過ぎても引き続き差し引く）
-  try { const arch = await loadArchive(); for (const k of Object.keys(arch.refunds)) if (!(k in byOrder)) byOrder[k] = arch.refunds[k]; } catch (e) {}
+  try {
+    const arch = await loadArchive();
+    for (const k of Object.keys(arch.refunds)) if (!(k in byOrder)) byOrder[k] = arch.refunds[k];
+    for (const k of Object.keys(arch.returnedLines || {})) if (!(k in linesByOrder)) linesByOrder[k] = arch.returnedLines[k];
+  } catch (e) {}
+  for (const k of Object.keys(linesByOrder)) linesByOrder[k] = [...new Set(linesByOrder[k])];
+  setReturnedLines(linesByOrder);
   const refundOrders = Object.keys(byOrder).length;
-  const val = { byOrder, completed, total, refundTotal, refundOrders, error: err };
+  const val = { byOrder, linesByOrder, completed, total, refundTotal, refundOrders, error: err };
   refundCache = { key: shopCipher, ts: Date.now(), val };
   return val;
 }
@@ -292,7 +302,7 @@ function peekRefundCache(shopCipher) {
 // 過去注文を1ファイルに「冷凍保存」し、毎回は直近のみAPI取得して合体する。
 const LOOKBACK_DAYS = 400;          // スナップショット未設定時のフル取得日数
 const COLD_INIT_DAYS = 90;          // H-1: スナップショット不在の初回は直近この日数だけ取得（フル400日はHobbyでタイムアウトするため）。全期間は /api/snapshot（履歴を更新）で後追い構築。
-const SNAPSHOT_SCHEMA = 4;          // H-5: trimOrderの構造版数（tt_funded/user_id/buyer_name を含む=2、list_total(上代)を含む=3、product_id/sku_id(シート原価の照合用)を含む=4）。古い版数のスナップショットは再構築を促す。
+const SNAPSHOT_SCHEMA = 5;          // H-5: trimOrderの構造版数（tt_funded/user_id/buyer_name を含む=2、list_total(上代)を含む=3、product_id/sku_id(シート原価の照合用)を含む=4、売上定義用の sub_total・送料・明細ID/明細割引を含む=5）。古い版数のスナップショットは再構築を促す。
 const SNAPSHOT_OVERLAP_DAYS = 1;    // 直近の状態変化(キャンセル等)を取りこぼさない重複日数
 const REFRESH_MIN_DAYS = 45;        // 直近この日数は毎回再取得し、最新項目(TT負担クーポン等)で上書き
 const ROLL_THRESHOLD_SEC = 6 * 3600; // 基準日がこれ以上前なら自動ロール（前進）して保存
@@ -316,17 +326,27 @@ function recipientName(o) {
 // aggregateが必要とする最小フィールドだけに整形。
 // 購入者の特定（キャンセル分析の「誰」）のため、TikTok user_id と 受取人名 を保持する。
 // 保存先のVercel Blobは非公開ストアで、店舗オーナー自身の注文データのみを扱う。
+// 金額項目を数値で取り出す（無ければ null＝「取れていない」と区別する）
+function pick(obj, k) { if (!obj || obj[k] === undefined || obj[k] === null || obj[k] === "") return null; const x = Number(obj[k]); return isFinite(x) ? x : null; }
 function trimOrder(o) {
   return {
     id: o.id,
     create_time: o.create_time,
     status: o.status || o.order_status || "",
-    payment: { total_amount: orderAmount(o), currency: (o.payment && o.payment.currency) || "JPY", tt_funded: ttFundedDiscount(o), list_total: originalProductPrice(o) },
+    payment: {
+      total_amount: orderAmount(o), currency: (o.payment && o.payment.currency) || "JPY", tt_funded: ttFundedDiscount(o), list_total: originalProductPrice(o),
+      // 売上の定義（lib/sales.js）用：商品だけのお客様支払額・送料・TikTok負担の商品割引／送料割引
+      sub_total: pick(o.payment, "sub_total"), shipping_fee: pick(o.payment, "shipping_fee"),
+      platform_discount: pick(o.payment, "platform_discount"), shipping_fee_platform_discount: pick(o.payment, "shipping_fee_platform_discount"),
+    },
     user_id: o.user_id || o.buyer_email || "",
     buyer_name: recipientName(o),
     line_items: (o.line_items || []).map((li) => ({
+      id: String(li.id || ""),
       product_name: li.product_name || li.sku_name || "(商品名なし)",
+      sku_name: li.sku_name || "",
       sale_price: Number(li.sale_price || 0) || 0,
+      original_price: pick(li, "original_price"), seller_discount: pick(li, "seller_discount"), platform_discount: pick(li, "platform_discount"),
       seller_sku: li.seller_sku || li.sku_id || "",
       product_id: li.product_id || "",
       sku_id: li.sku_id || "",
@@ -414,7 +434,8 @@ async function closeMonths(allOrders, refundByOrder) {
     const [y, mo] = m.split("-").map(Number);
     const monthEnd = Date.UTC(y, mo, 1) / 1000 - 9 * 3600; // 翌月1日 0時（日本時間）
     if (now < monthEnd + CLOSE_AFTER_DAYS * 86400) continue;
-    const orders = byMonth[m];
+    // 返品された明細IDも一緒に保存（400日を過ぎても明細単位で引けるように）
+    const orders = byMonth[m].map((o) => { const ids = returnedLineIds(o); return ids.length ? { ...o, returned_line_ids: ids } : o; });
     const refunds = {};
     let sales = 0, valid = 0, firstT = Infinity;
     for (const o of orders) {
@@ -423,7 +444,7 @@ async function closeMonths(allOrders, refundByOrder) {
       firstT = Math.min(firstT, Number(o.create_time) || Infinity);
       if (EXCLUDE.has(o.status || o.order_status || "")) continue;
       const sa = sellerAmount(o);
-      sales += Math.max(0, sa - Math.min(rf, sa)); valid++;
+      sales += Math.max(0, sa - refundDeduction(o, rf)); valid++;
     }
     await put(ARCHIVE_KEY(m), JSON.stringify({ month: m, closedAt: Date.now(), orders, refunds }));
     const firstDay = new Date((firstT + 9 * 3600) * 1000).toISOString().slice(0, 10);
@@ -435,6 +456,65 @@ async function closeMonths(allOrders, refundByOrder) {
     archiveMem = null; orderCache = null;
   }
   return { ok: true, closed, months };
+}
+
+// ===== 事業部シート用の月次明細 =====
+// 列は売上管理シート「R8 随時売上」に合わせる：返品／日付／購入者／ブランド／商品名／サイズ／色／注文数／金額(税込)／TikTok負担／仕入れ価格／値引き
+//   金額(税込)＝商品の割引後の金額（お客様負担分）、TikTok負担＝TikTok負担の商品割引、値引き＝セラー負担の割引
+//   キャンセル・未払いの注文と、返品された明細は載せない（ツールの売上と同じ）
+function salesLines(allOrders, rf, month) {
+  const refunds = (rf && rf.byOrder) || {};
+  const rows = [], unpaid = [];
+  let total = 0, check = 0, orders = 0, returnedLines = 0, approx = 0;
+  for (const o of allOrders) {
+    if (jstMonthOf(o.create_time) !== month) continue;
+    const st = o.status || o.order_status || "";
+    if (st === "UNPAID") { unpaid.push({ id: o.id, amount: Math.round(sellerAmount(o)) }); continue; }
+    if (EXCLUDE.has(st)) continue;
+    const net = Math.max(0, sellerAmount(o) - refundDeduction(o, refunds[o.id] || 0));
+    check += net;
+    if (net <= 0) continue;
+    orders++;
+    const ret = new Set(returnedLineIds(o).map(String));
+    const lis = (o.line_items || []).filter((li) => { const r = ret.has(String(li.id || "")); if (r) returnedLines++; return !r; });
+    // 明細ごとの金額。明細の割引額が取れない注文は、注文のネット売上を支払額の比で配る
+    const exact = lis.length && lis.every((li) => li.original_price != null && li.platform_discount != null);
+    const wSum = lis.reduce((a, li) => a + (Number(li.sale_price) || 0), 0);
+    const date = new Date(((Number(o.create_time) || 0) + 9 * 3600) * 1000).toISOString().slice(0, 10).replace(/-/g, "/");
+    const groups = new Map();
+    for (const li of lis) {
+      const key = (li.sku_id || li.product_name) + "|" + (li.sku_name || "");
+      const g = groups.get(key) || { product: li.product_name || "", variation: li.sku_name || "", qty: 0, amount: 0, tt: 0, seller: 0 };
+      g.qty += 1;
+      if (exact) {
+        g.amount += numF(li.original_price) - numF(li.seller_discount) - numF(li.platform_discount);
+        g.tt += numF(li.platform_discount); g.seller += numF(li.seller_discount);
+      } else {
+        const share = wSum > 0 ? (Number(li.sale_price) || 0) / wSum : 1 / lis.length;
+        const paidShare = net * share * (productPaid(o) / (sellerAmount(o) || 1));
+        g.amount += paidShare; g.tt += net * share - paidShare;
+      }
+      groups.set(key, g);
+    }
+    if (!exact) approx++;
+    let orderSum = 0;
+    for (const g of groups.values()) {
+      const amount = Math.round(g.amount), tt = Math.round(g.tt);
+      orderSum += amount + tt;
+      rows.push({ returned: "FALSE", date, buyer: o.buyer_name || "", brand: "", product: g.product, size: "", color: g.variation, qty: g.qty, amount, tt, cost: "", sellerDiscount: Math.round(g.seller), orderId: String(o.id) });
+    }
+    total += orderSum;
+  }
+  rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const [y, mo] = month.split("-").map(Number);
+  const closeDate = new Date(Date.UTC(y, mo, 1) + (CLOSE_AFTER_DAYS - 1) * 86400000).toISOString().slice(0, 10);
+  return {
+    ok: true, month, rows,
+    total, toolSales: Math.round(check), diff: total - Math.round(check), orders, returnedLines, approxOrders: approx,
+    unpaid: { count: unpaid.length, amount: unpaid.reduce((a, x) => a + x.amount, 0) },
+    closeDate, refundError: (rf && rf.error) || null,
+    generatedAt: new Date().toISOString(),
+  };
 }
 
 // ===== 日次配信時間（Blob・HarboRボット/手動から追記） =====
@@ -850,12 +930,7 @@ function jst(unixSec) {
   return { date: d.toISOString().slice(0, 10), hour: d.getUTCHours(), dow: d.getUTCDay() };
 }
 function buyerKey(o) { return o.user_id || o.buyer_email || null; }
-function orderAmount(o) { const p = o.payment || {}; return Number(p.total_amount || o.total_amount || 0) || 0; }
-function numF(v) { const x = Number(v); return isFinite(x) ? x : 0; }
-// TikTok(プラットフォーム)負担の割引額（商品＋送料）。販売者に補填されるので自社売上に加算する。
-function ttFundedDiscount(o) { const p = o.payment || {}; return numF(p.platform_discount) + numF(p.shipping_fee_platform_discount); }
-// 自社の実売上＝顧客支払額(total_amount) ＋ TikTok負担クーポン(platform_discount等)。
-function sellerAmount(o) { const p = o.payment || {}; return orderAmount(o) + (p.tt_funded != null ? numF(p.tt_funded) : ttFundedDiscount(o)); }
+// 売上の計算（自社売上・返金控除）は lib/sales.js に集約。定義を変えるときは test/sales.test.mjs も更新すること。
 // 商品の「上代」合計（値引き前の元の価格＝original_total_product_price）。原価推定の基準をここに揃える。
 function originalProductPrice(o) { const p = o.payment || {}; return numF(p.original_total_product_price); }
 function listAmount(o) { const p = o.payment || {}; return p.list_total != null ? numF(p.list_total) : originalProductPrice(o); }
@@ -920,9 +995,9 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
     if (status === "UNPAID") continue;
     const pay = o.payment || {}; if (pay.currency) currency = pay.currency;
     const gross = sellerAmount(o); const t = jst(o.create_time); // 自社売上＝顧客支払＋TT負担クーポン
-    ttFundedTotal += (gross - orderAmount(o));
+    ttFundedTotal += ttProductDiscount(o);
     // 返金済みは売上から差し引く（発送前キャンセルは元々未計上なので対象外）
-    const rf = Math.min(refunds[o.id] || 0, gross);
+    const rf = refundDeduction(o, refunds[o.id] || 0);
     if (rf > 0) { refundedAmt += rf; refundedCount += 1; }
     const amt = gross - rf; // ネット売上
     grossSales += gross;
@@ -944,9 +1019,13 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
     // そのまま合計すると①自社の実売上より小さくなり粗利が過小評価される（クーポン分）、
     // ②返金済みの分も売上に残ってしまい粗利が過大評価される（返金分）。
     // 注文単位のTT負担額・返金額を、明細の（返金前の）金額比で配分して amt(=gross-rf) に一致させる。
-    const _ttf = gross - orderAmount(o);                                   // この注文のTikTok負担クーポン
+    // 明細への配分：注文のネット売上 amt を明細の支払額の比で配る。返品された明細（明細IDが分かるもの）は0円にし、残りの明細で配る。
     const _liSum = (o.line_items || []).reduce((a, x) => a + (Number(x.sale_price || 0) || 0), 0);
-    const _fac = (_ttf > 0 && _liSum > 0) ? (_liSum + _ttf) / _liSum : 1;  // 明細に掛ける補正係数（クーポン按分）
+    const _fac = _liSum > 0 ? gross / _liSum : 1;                        // 上代データが無い注文の原価推定用（返品前）
+    const _ret = new Set(returnedLineIds(o).map(String));
+    const _keep = (o.line_items || []).filter((x) => !_ret.has(String(x.id || "")));
+    const _useKeep = _ret.size > 0 && _keep.length > 0 && _keep.length < (o.line_items || []).length;
+    const _wSum = (_useKeep ? _keep : (o.line_items || [])).reduce((a, x) => a + (Number(x.sale_price || 0) || 0), 0);
     // 原価推定の基準は実売価格ではなく「上代（値引き前の元の価格）」に揃える。
     // 自社クーポン等の値引きで実売価格が下がっても原価は下がらないはずなので、
     // 実売価格に連動する_facではなく、上代合計(_listTotal)を明細に按分した係数を使う。
@@ -957,8 +1036,8 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
     for (const li of (o.line_items || [])) {
       units += 1; byDay[t.date].units += 1;
       const name = prodName(li); const _rawSp = Number(li.sale_price || 0) || 0;
-      const _rfShare = (rf > 0 && _liSum > 0) ? (_rawSp / _liSum) * rf : 0; // この明細に按分した返金額
-      const sp = _rawSp * _fac - _rfShare;
+      const _inW = !_useKeep || !_ret.has(String(li.id || ""));
+      const sp = _inW && _wSum > 0 ? amt * _rawSp / _wSum : 0;           // この明細のネット売上（明細の合計＝注文のネット売上）
       const listSp = _rawSp * _listFac; // この明細の上代按分額（原価推定専用。返金があっても原価は減らさない）
       const p = byProduct[name] || (byProduct[name] = { net: 0, listNet: 0, units: 0, _orders: new Set(), _new: new Set(), _exist: new Set(), sellerSku: "", productId: "", skuUnits: {} });
       if (!p.sellerSku && (li.seller_sku || li.sku_id)) p.sellerSku = String(li.seller_sku || li.sku_id);
@@ -1073,7 +1152,7 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
   for (const o of valid) {
     const tt = jst(o.create_time);
     const sa = sellerAmount(o); // 自社売上＝顧客支払＋TT負担クーポン
-    const amt = Math.max(0, sa - Math.min(refunds[o.id] || 0, sa));
+    const amt = Math.max(0, sa - refundDeduction(o, refunds[o.id] || 0));
     const liN = (o.line_items || []).length;
     const isFirst = (rankByOrder[o.id] || 1) === 1;
     const mk = tt.date.slice(0, 7);
@@ -1396,7 +1475,7 @@ export default async function handler(req, res) {
         const d = new Date((t + 9 * 3600) * 1000).toISOString().slice(0, 10);
         if (!first || d < first) first = d;
         const sa = sellerAmount(o);
-        const amt = Math.max(0, sa - Math.min(rf.byOrder[o.id] || 0, sa));
+        const amt = Math.max(0, sa - refundDeduction(o, rf.byOrder[o.id] || 0));
         const li = o.line_items || [];
         const tot = li.reduce((s, x) => s + (Number(x.sale_price) || 0), 0);
         const share = tot ? li.filter((x) => isMicalleProduct(x.product_name)).reduce((s, x) => s + (Number(x.sale_price) || 0), 0) / tot : 0;
@@ -1435,11 +1514,18 @@ export default async function handler(req, res) {
       res.status(200).json(await closeMonths(allOrders, rf.byOrder));
       return;
     }
+    // 事業部の売上管理シート（R8 随時売上）に貼る月次明細。ツールの売上と1円単位で一致する。
+    if (mode === "sales_lines") {
+      const month = /^\d{4}-\d{2}$/.test(String(body && body.month)) ? body.month : jstMonthOf(Date.now() / 1000);
+      const rf = await getRefundsByOrder(env, shop.cipher);
+      res.status(200).json(salesLines(allOrders, rf, month));
+      return;
+    }
     // 顧客の継続購入（リピート）分析：全期間の注文から、初回購入月ごとのリピート率・リピーターの購入頻度と金額を返す
     if (mode === "cohort") {
       let rf = {};
       try { rf = (await getRefundsByOrder(env, shop.cipher)).byOrder || {}; } catch (e) { /* 返金が取れなくても集計は返す */ }
-      res.status(200).json(cohortAnalysis(allOrders, rf, { buyerKey, sellerAmount, exclude: EXCLUDE }));
+      res.status(200).json(cohortAnalysis(allOrders, rf, { buyerKey, sellerAmount, exclude: EXCLUDE, refundDeduction }));
       return;
     }
     if (!light) {

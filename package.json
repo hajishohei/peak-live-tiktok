@@ -10,5 +10,8 @@
     "@vercel/blob": "^2.8.2",
     "playwright": "^1.63.0",
     "wrangler": "^4.157.0"
+  },
+  "scripts": {
+    "test": "node --test test/sales.test.mjs"
   }
 }
