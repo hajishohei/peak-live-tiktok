@@ -60,3 +60,14 @@ test("返金額が明細の半分未満（お詫びの一部返金など）は�
   assert.equal(refundDeduction(o, 1000), 1100); // 1,000 × 5,500 ÷ 5,000
   setReturnedLines({});
 });
+
+// ===== 2026-12-01 実データ確認で見つかった分 =====
+import { orderVoucher } from "../lib/sales.js";
+test("明細が取れる注文は明細の合計で出す（TikTok負担の注文クーポン300円を二重に数えない）", () => {
+  // 実データ 587451069812147784：CSV SKU小計（割引後）2,290、PF SKU割引 0、注文クーポン300 → 売上 2,290
+  // API：明細 original 3,982・セラー割引1,692・PF 300（クーポン按分）、payment sub_total 2,290・platform_discount 300
+  const o = { id: "v1", payment: { total_amount: 1990, sub_total: 2290, platform_discount: 300 },
+    line_items: [{ id: "a", original_price: 3982, seller_discount: 1692, platform_discount: 300, sale_price: 1990 }] };
+  assert.equal(sellerAmount(o), 2290);
+  assert.equal(orderVoucher(o), 300);
+});

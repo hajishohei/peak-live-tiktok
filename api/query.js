@@ -12,7 +12,7 @@ import { loadSheetIndex, normName as sheetNorm } from "../lib/sheet_stock.js";
 import { LIVE_HOURS } from "../lib/live_hours.js";
 import { PURCHASES, PURCHASES_META } from "../lib/purchases.js";
 import { cohortAnalysis } from "../lib/cohort.js";
-import { orderAmount, numF, ttFundedDiscount, sellerAmount, refundDeduction, netSales, productPaid, ttProductDiscount, lineSales, setReturnedLines, returnedLineIds } from "../lib/sales.js";
+import { orderAmount, numF, ttFundedDiscount, sellerAmount, refundDeduction, netSales, productPaid, ttProductDiscount, lineSales, setReturnedLines, returnedLineIds, orderVoucher } from "../lib/sales.js";
 import { computeForecast, computeReview, snapshotOf, isMicalleProduct, mergeSales } from "../lib/forecast.js";
 
 const API_BASE = "https://open-api.tiktokglobalshop.com";
@@ -497,6 +497,12 @@ function salesLines(allOrders, rf, month) {
       groups.set(key, g);
     }
     if (!exact) approx++;
+    // TikTok負担の注文クーポンは、明細の割引に按分されている。事業部シート（CSV）ではSKU割引に含めないので、金額(税込)側へ戻す
+    let voucher = exact ? orderVoucher(o) : 0;
+    if (voucher > 0) {
+      const gs = [...groups.values()].sort((x, y) => y.tt - x.tt);
+      for (const g of gs) { const m = Math.min(voucher, g.tt); g.tt -= m; g.amount += m; voucher -= m; if (voucher <= 0) break; }
+    }
     let orderSum = 0;
     for (const g of groups.values()) {
       const amount = Math.round(g.amount), tt = Math.round(g.tt);
@@ -995,7 +1001,7 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
     if (status === "UNPAID") continue;
     const pay = o.payment || {}; if (pay.currency) currency = pay.currency;
     const gross = sellerAmount(o); const t = jst(o.create_time); // 自社売上＝顧客支払＋TT負担クーポン
-    ttFundedTotal += ttProductDiscount(o);
+    ttFundedTotal += Math.max(0, gross - productPaid(o));
     // 返金済みは売上から差し引く（発送前キャンセルは元々未計上なので対象外）
     const rf = refundDeduction(o, refunds[o.id] || 0);
     if (rf > 0) { refundedAmt += rf; refundedCount += 1; }
