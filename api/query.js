@@ -458,6 +458,47 @@ async function closeMonths(allOrders, refundByOrder) {
   return { ok: true, closed, months };
 }
 
+// ===== AIに聞く（Claude API） =====
+const ASK_MODEL_DEFAULT = "claude-sonnet-5-5";
+const ASK_SYSTEM = `あなたは株式会社HarboRのEC事業「PeaK TOKYO」（TikTok Shopで婦人服を販売、LIVE配信と動画が主な販路）の売上分析アシスタントです。
+ユーザーは事業の責任者です。渡されたダッシュボードのデータ（JSON）だけを根拠に、日本語で答えてください。
+
+【売上の定義（このツールが正）】
+売上＝商品の割引後の金額（お客様負担）＋TikTok負担の商品割引。送料は含めない。キャンセル・未払いは除外。返品された商品はその明細の売上をまるごと引く。
+
+【答え方】
+- 結論を最初に1〜2行で書く。その後に根拠の数字と、具体的な打ち手を番号付きで書く。
+- 数字は必ずデータから引用し、どの項目の数字かがわかるように書く。データにない数字を作らない。推測するときは「推測」と明記する。
+- データで答えられない質問は、何のデータがあれば答えられるかを書く。
+- 金額は「1,234,567円」の形。前置きや締めの挨拶は書かない。`;
+async function askClaude(body) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return { ok: false, error: "Claude APIキーが未設定です（Cloudflare Workers のシークレット ANTHROPIC_API_KEY）" };
+  const q = String(body.question || "").slice(0, 4000);
+  if (!q) return { ok: false, error: "質問が空です" };
+  let ctx = "";
+  try { ctx = JSON.stringify(body.context || {}); } catch (e) { ctx = "{}"; }
+  if (ctx.length > 120000) ctx = ctx.slice(0, 120000);
+  const hist = Array.isArray(body.history) ? body.history.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string").slice(-8) : [];
+  const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  const messages = [
+    { role: "user", content: `今日は${today}です。ダッシュボードのデータ：\n${ctx}` },
+    { role: "assistant", content: "データを受け取りました。質問をどうぞ。" },
+    ...hist.map((m) => ({ role: m.role, content: m.content.slice(0, 8000) })),
+    { role: "user", content: q },
+  ];
+  const model = process.env.ANTHROPIC_MODEL || ASK_MODEL_DEFAULT;
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model, max_tokens: 2500, system: ASK_SYSTEM, messages }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { ok: false, error: `Claude API ${r.status}: ${(j.error && j.error.message) || "エラー"}` };
+  const answer = (j.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+  return { ok: true, answer, model: j.model || model, usage: j.usage || null };
+}
+
 // ===== 事業部シート用の月次明細 =====
 // 列は売上管理シート「R8 随時売上」に合わせる：返品／日付／購入者／ブランド／商品名／サイズ／色／注文数／金額(税込)／TikTok負担／仕入れ価格／値引き
 //   金額(税込)＝商品の割引後の金額（お客様負担分）、TikTok負担＝TikTok負担の商品割引、値引き＝セラー負担の割引
@@ -1518,6 +1559,11 @@ export default async function handler(req, res) {
       const rf = await getRefundsByOrder(env, shop.cipher);
       if (rf.error) { res.status(200).json({ ok: false, error: "返金データを取得できなかったため締めを見送りました: " + rf.error }); return; }
       res.status(200).json(await closeMonths(allOrders, rf.byOrder));
+      return;
+    }
+    // AIに聞く：画面の数字（context）と質問をClaude APIに渡して答えを返す。APIキーはWorkerのシークレット ANTHROPIC_API_KEY
+    if (mode === "ask") {
+      res.status(200).json(await askClaude(body || {}));
       return;
     }
     // 事業部の売上管理シート（R8 随時売上）に貼る月次明細。ツールの売上と1円単位で一致する。

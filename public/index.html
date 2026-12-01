@@ -239,6 +239,8 @@ th { top:var(--stickyTop,0px); }
     <div class="navgrp">顧客・実行</div>
     <a class="tab" href="#customers" data-tab="customers">顧客</a>
     <a class="tab" href="#action" data-tab="action">アクション</a>
+    <div class="navgrp">AI</div>
+    <a class="tab" href="#ask" data-tab="ask">🤖 AIに聞く</a>
   </nav>
 </aside>
 <div class="wrap">
@@ -419,6 +421,11 @@ th { top:var(--stickyTop,0px); }
       <div class="kpi"><div class="label">新規顧客数（人）</div><div class="val" id="cNew">—</div><div class="delta">期間内に初回購入した実人数</div></div>
       <div class="kpi"><div class="label">既存顧客数（人）</div><div class="val" id="cExist">—</div><div class="delta">期間前に購入歴あり</div></div>
       <div class="kpi"><div class="label">新規比率（人数）</div><div class="val" id="cNewRatio">—</div><div class="delta">新規 ÷ 実人数</div></div>
+    </div>
+    <div class="card" id="cohCard">
+      <h2>🔁 リピート分析（全期間・期間の選択に関係なく集計）</h2>
+      <p class="desc">初めて買った月ごとに、その後どれだけ買い直しているかを見ます。売上はダッシュボードと同じ定義（返品・キャンセルを除く）。率は「その日数が経った人」だけで計算します。<span class="muted">データの最初の月は、それ以前の購入が見えないため除いています。</span></p>
+      <div id="cohBody" class="muted" style="font-size:13px">読み込み中…</div>
     </div>
     <div class="card">
       <h2>🚫 発送前キャンセルの顧客分析</h2>
@@ -816,6 +823,22 @@ th { top:var(--stickyTop,0px); }
       <div id="vdList"></div></div>
   </div>
 
+  <div class="panel" id="panel-ask">
+    <div class="card" style="padding:14px 18px">
+      <h2>🤖 AIに聞く（Claude）</h2>
+      <p class="desc">このダッシュボードの数字（上で選んでいる集計期間の売上・商品・顧客、月ごとの推移、リピート分析、着地予想）をClaudeに渡して答えさせます。数字はこのツールの売上定義のままです。答えは必ず元の数字で確かめてから使ってください。</p>
+      <div id="askLog" style="display:flex;flex-direction:column;gap:10px;margin:8px 0 12px;max-height:60vh;overflow:auto"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px" id="askSuggest"></div>
+      <div style="display:flex;gap:8px;align-items:flex-end">
+        <textarea id="askInput" rows="3" style="flex:1;font-size:14px;padding:8px;border-radius:8px;border:1px solid #d8d6cf;font-family:inherit" placeholder="例：今月の売上が先月より落ちている理由は？ どの商品を追加で仕入れるべき？"></textarea>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button class="mini primary" id="askBtn" onclick="askSend()">送信</button>
+          <button class="mini" onclick="askReset()">会話をリセット</button>
+        </div>
+      </div>
+      <p class="note" id="askNote" style="margin:6px 0 0;font-size:11.5px"></p>
+    </div>
+  </div>
   <div class="panel" id="panel-action">
     <div class="card">
       <h2>📋 アクションプラン（スケジュール・実行管理）</h2>
@@ -3173,8 +3196,85 @@ function slCsv(){
   const blob=new Blob(["\ufeff"+lines.join("\r\n")],{type:"text/csv"});
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=`売上明細_${SL.month}.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 }
+/* ===== リピート分析（/api/query mode:cohort） ===== */
+let COH=null;
+async function cohLoad(){
+  const el=document.getElementById("cohBody"); if(!el) return;
+  let j=null;
+  for(let i=0;i<3&&!(j&&j.ok);i++){ try{ j=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"cohort"})}).then(x=>x.json()); }catch(e){} if(!(j&&j.ok)) await new Promise(z=>setTimeout(z,4000)); }
+  if(!(j&&j.ok)){ el.textContent="リピート分析を取得できませんでした"+(j&&j.error?"："+j.error:""); return; }
+  if(j.empty){ el.textContent="まだ集計できる注文がありません"; return; }
+  COH=j;
+  const p=v=>v==null?"—":v.toFixed(1)+"%";
+  const R=j.repeatRates||{}, rp=j.repeaters||{};
+  const kpi=(l,v,d)=>`<div class="kpi"><div class="label">${l}</div><div class="val">${v}</div><div class="delta">${d||""}</div></div>`;
+  const dist=o=>Object.entries(o||{}).map(([k,v])=>`${esc(k)} ${p(v)}`).join("／");
+  const cohRows=(j.cohorts||[]).slice().reverse().map(c=>`<tr><td>${esc(c.month)}</td><td>${c.newBuyers.toLocaleString()}人</td><td>${yen(c.firstOrderAvg)}</td><td>${p(c.repeat30)}</td><td>${p(c.repeat60)}</td><td><b>${p(c.repeat90)}</b></td><td>${p(c.repeat180)}</td><td>${p(c.repeatEver)}</td><td>${yen((c.salesPerNew||[]).reduce((a,x)=>a+x,0))}</td></tr>`).join("");
+  const mRows=(j.monthly||[]).slice().reverse().filter(m=>!m.isDataStart).map(m=>{ const t=m.newSales+m.returningSales; return `<tr><td>${esc(m.month)}${m.partial?"（途中）":""}</td><td>${yen(t)}</td><td>${yen(m.newSales)}</td><td>${m.newBuyers.toLocaleString()}人</td><td>${yen(m.returningSales)}</td><td>${m.returningBuyers.toLocaleString()}人</td><td>${t?(m.returningSales/t*100).toFixed(1)+"%":"—"}</td></tr>`; }).join("");
+  const curve=(j.curve||[]).map(c=>`<tr><td>${c.k===0?"初回の月":c.k+"か月後"}</td><td>${p(c.activeRate)}</td><td>${yen(c.salesPerNew)}</td><td>${yen(c.cumSalesPerNew)}</td><td class="muted">${c.buyers.toLocaleString()}人</td></tr>`).join("");
+  el.className=""; el.innerHTML=`
+  <div class="kpis" style="grid-template-columns:repeat(4,1fr);margin:0 0 10px">
+    ${kpi("30日以内のリピート率",p(R.repeat30),"母数 "+(R.base30||0).toLocaleString()+"人")}
+    ${kpi("90日（3か月）以内のリピート率",p(R.repeat90),"母数 "+(R.base90||0).toLocaleString()+"人")}
+    ${kpi("リピーターの購入間隔（中央値）",(rp.medianIntervalDays??"—")+"日","平均 "+(rp.avgIntervalDays??"—")+"日")}
+    ${kpi("リピーターの月の購入金額",yen(rp.spendPerActiveMonth),"買った月の平均／均すと "+yen(rp.spendPerMonthOverLife)+"／月")}
+  </div>
+  <div class="kpis" style="grid-template-columns:repeat(4,1fr);margin:0 0 10px">
+    ${kpi("リピーター数",(rp.count||0).toLocaleString()+"人","購入者全体の "+p(rp.shareOfBuyers))}
+    ${kpi("リピーターの平均購入回数",(rp.avgOrders??"—")+"回","")}
+    ${kpi("買った月の平均注文数",(rp.ordersPerActiveMonth??"—")+"件","")}
+    ${kpi("買う月の割合",p(rp.activeMonthShare),"初回の月から今月までのうち")}
+  </div>
+  <p class="desc" style="margin:4px 0">購入間隔：${dist(rp.intervalDist)}<br>購入回数：${dist(rp.freqDist)}</p>
+  <h3 style="font-size:14px;margin:14px 0 6px">初めて買った月ごとのリピート率</h3>
+  <div style="overflow:auto"><table><thead><tr><th>初回の月</th><th>新規顧客</th><th>初回の平均額</th><th>30日</th><th>60日</th><th>90日</th><th>180日</th><th>これまでに</th><th>1人あたり累計売上</th></tr></thead><tbody>${cohRows}</tbody></table></div>
+  <h3 style="font-size:14px;margin:14px 0 6px">初回から何か月後まで買っているか（全コホートの平均）</h3>
+  <div style="overflow:auto"><table><thead><tr><th>経過</th><th>買った人の割合</th><th>新規1人あたり売上</th><th>累計</th><th>対象</th></tr></thead><tbody>${curve}</tbody></table></div>
+  <h3 style="font-size:14px;margin:14px 0 6px">月ごとの売上：その月の新規 と 既存顧客</h3>
+  <div style="overflow:auto"><table><thead><tr><th>月</th><th>売上</th><th>新規の売上</th><th>新規</th><th>既存の売上</th><th>既存</th><th>既存の割合</th></tr></thead><tbody>${mRows}</tbody></table></div>`;
+}
+
+/* ===== AIに聞く（/api/query mode:ask → Claude API） ===== */
+let ASK_HIST=[];
+const ASK_SUG=["今月の着地はどうなりそう？ 何をすれば上振れする？","先月と比べて売上が変わった理由を商品・顧客の面から説明して","リピート率を上げるために、どの商品・どの顧客に何をすべき？","在庫を追加で仕入れるべき商品と、止めるべき商品は？"];
+(function(){ const s=document.getElementById("askSuggest"); if(!s) return; s.innerHTML=ASK_SUG.map((q,i)=>`<button class="mini" onclick="document.getElementById('askInput').value=ASK_SUG[${i}];askSend()">${esc(q)}</button>`).join(""); })();
+function askCtx(){
+  const D=DATA||{}; const t=D.totals||{};
+  const top=(arr,n)=>(arr||[]).slice(0,n).map(x=>({name:x.name,sales:Math.round(x.net||x.sales||0),units:x.units,orders:x.orders,grossProfit:x.grossProfit!=null?Math.round(x.grossProfit):undefined,stock:x.ttStock!=null?x.ttStock:x.stock,newBuyers:x.newBuyers,existBuyers:x.existBuyers}));
+  const tr=D.trends||{};
+  return {
+    period:D.range, totals:{sales:Math.round(t.sales||0),orders:t.orders,units:t.units,aov:Math.round(t.aov||0),refunded:Math.round(t.refundedAmt||0),ttFunded:Math.round(t.ttFunded||0)},
+    profit:D.profit?{revenue:Math.round(D.profit.revenue||0),grossProfit:Math.round(D.profit.grossProfit||0),grossMargin:D.profit.grossMargin}:null,
+    cancellations:D.cancellations?{count:D.cancellations.count,rate:D.cancellations.rate}:null,
+    customers:D.customers?Object.fromEntries(Object.entries(D.customers).filter(([k,v])=>typeof v!=="object")):null,
+    topProducts:top(D.products,40), newCustomerTopProducts:top(D.newCustomerProducts,15), repeatCustomerTopProducts:top(D.repeatCustomerProducts,15),
+    monthly:(tr.monthly||[]).slice(-13), weekly:(tr.weekly||[]).slice(-12),
+    cohort:COH?{repeatRates:COH.repeatRates,repeaters:COH.repeaters,cohorts:(COH.cohorts||[]).slice(-12).map(c=>({month:c.month,newBuyers:c.newBuyers,repeat30:c.repeat30,repeat90:c.repeat90,repeatEver:c.repeatEver})),monthly:(COH.monthly||[]).slice(-13)}:null,
+    forecast:(typeof fcData!=="undefined"&&fcData)?{month:fcData.month,actual:fcData.actual,scenarios:fcData.scenarios,sale:fcData.sale,micalle:fcData.micalle,baseline:fcData.baseline,uplift:fcData.uplift}:null,
+  };
+}
+function askAdd(role,text){
+  const log=document.getElementById("askLog"); const d=document.createElement("div");
+  d.style.cssText=role==="user"?"align-self:flex-end;background:#eef3ff;border-radius:10px;padding:8px 12px;max-width:85%;white-space:pre-wrap;font-size:13.5px":"align-self:flex-start;background:#f6f5f1;border-radius:10px;padding:10px 14px;max-width:95%;white-space:pre-wrap;font-size:13.5px;line-height:1.7";
+  d.textContent=text; log.appendChild(d); log.scrollTop=log.scrollHeight; return d;
+}
+async function askSend(){
+  const inp=document.getElementById("askInput"); const q=inp.value.trim(); if(!q) return;
+  if(!DATA){ document.getElementById("askNote").textContent="ダッシュボードの読み込みが終わってから送ってください。"; return; }
+  inp.value=""; askAdd("user",q); const wait=askAdd("assistant","考え中…"); document.getElementById("askBtn").disabled=true;
+  try{
+    const j=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"ask",question:q,history:ASK_HIST.slice(-8),context:askCtx()})}).then(x=>x.json());
+    if(!j.ok){ wait.textContent="エラー："+(j.error||"不明"); }
+    else { wait.textContent=j.answer; ASK_HIST.push({role:"user",content:q},{role:"assistant",content:j.answer});
+      document.getElementById("askNote").textContent=`モデル ${j.model}・入力 ${j.usage&&j.usage.input_tokens||"?"} / 出力 ${j.usage&&j.usage.output_tokens||"?"} トークン`; }
+  }catch(e){ wait.textContent="通信エラー："+e; }
+  document.getElementById("askBtn").disabled=false;
+}
+function askReset(){ ASK_HIST=[]; document.getElementById("askLog").innerHTML=""; document.getElementById("askNote").textContent=""; }
+document.getElementById("askInput")&&document.getElementById("askInput").addEventListener("keydown",e=>{ if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){ e.preventDefault(); askSend(); } });
 loadAll();
 fcLoad();
+cohLoad();
 lvBoot();   // LIVE分析は待たずに並行で読み込む（タブを開いたときには揃っている状態にする）
 </script>
 </body>
