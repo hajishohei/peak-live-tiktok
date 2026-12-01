@@ -235,6 +235,7 @@ th { top:var(--stickyTop,0px); }
     <a class="tab" href="#live" data-tab="live">LIVE分析</a>
     <a class="tab" href="#shift" data-tab="shift">配信シフト</a>
     <a class="tab" href="#timing" data-tab="timing">タイミング</a>
+    <a class="tab" href="#video" data-tab="video">動画分析</a>
     <div class="navgrp">顧客・実行</div>
     <a class="tab" href="#customers" data-tab="customers">顧客</a>
     <a class="tab" href="#action" data-tab="action">アクション</a>
@@ -768,6 +769,36 @@ th { top:var(--stickyTop,0px); }
       <p class="desc">ショート動画経由の売上です。自社アカウントとアフィリエイターを分けて集計しています。</p>
       <div id="lvVideoBody"><div class="muted">—</div></div>
     </div>
+  </div>
+
+  <!-- ===== 動画分析（セラーセンターの「動画とカルーセル」と同じ分析データ） ===== -->
+  <div class="panel" id="panel-video">
+    <div class="card">
+      <h2>🎬 動画経由の売上（セラーセンターの動画GMVと同じ数え方）</h2>
+      <p class="desc" id="vdDesc">読み込み中…</p>
+      <div class="kpis" style="grid-template-columns:repeat(5,1fr)">
+        <div class="kpi"><div class="label">動画経由GMV</div><div class="val" id="vdGmv">—</div><div class="delta" id="vdGmvD"></div></div>
+        <div class="kpi"><div class="label">SKU注文数</div><div class="val" id="vdSku">—</div><div class="delta">動画が売上に貢献した商品の注文数</div></div>
+        <div class="kpi"><div class="label">販売数</div><div class="val" id="vdUnits">—</div><div class="delta"></div></div>
+        <div class="kpi"><div class="label">動画の視聴数</div><div class="val" id="vdViews">—</div><div class="delta" id="vdViewsD"></div></div>
+        <div class="kpi"><div class="label">売上が出た動画</div><div class="val" id="vdCnt">—</div><div class="delta" id="vdCntD"></div></div>
+      </div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px;font-weight:700">この数字とCSV（注文管理）の「Videos」の違い</summary>
+        <div style="font-size:13px;line-height:1.9;margin-top:6px">
+        ・<b>このタブの動画GMV</b>：TikTokの分析データ（セラーセンター「分析＞動画とカルーセル」と同じ）。動画ごとに「その動画が売上に貢献した」とTikTokが判定した注文の金額を合計したもの。期間内の注文なら、投稿が前月の動画の分も入る。<br>
+        ・<b>注文管理CSVの注文チャネル「Videos」</b>：注文1件ずつに付く「どこで購入ボタンを押したか」。動画の商品リンクからそのまま買った注文だけが入り、動画を見たあとショップや商品カード・LIVEで買った注文は、そちらに入る。<br>
+        ・そのため、このタブの数字のほうが大きくなるのが普通です（2026年11月：分析データ 225,755円／CSVのVideos 129,364円）。どこまでを動画の貢献と判定するか（日数など）は、TikTokが公開していません。
+        </div></details>
+    </div>
+    <div class="card"><h2>📅 投稿月別の売上</h2><p class="desc">期間内の売上が、いつ投稿した動画から出たか。前の月の動画が今月も売っている分が分かります。</p><div id="vdByMonth"></div></div>
+    <div class="card"><h2>👤 投稿アカウント別</h2><div id="vdByCreator"></div></div>
+    <div class="card"><h2>📋 動画ごとの実績</h2>
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;font-size:13px;flex-wrap:wrap">
+        <label>並び順 <select id="vdSort"><option value="gmv">GMVの多い順</option><option value="views">視聴の多い順</option><option value="posted">投稿日の新しい順</option><option value="ctr">CTRの高い順</option></select></label>
+        <label><input type="checkbox" id="vdOnlySold" checked> 売上がある動画だけ</label>
+        <button class="mini" id="vdCsv">CSVで書き出す</button>
+      </div>
+      <div id="vdList"></div></div>
   </div>
 
   <div class="panel" id="panel-action">
@@ -3005,6 +3036,63 @@ async function fcSaveCfg(sale,micalle){
   const b=document.getElementById("fcSave"); if(b) b.addEventListener("click",()=>{ const g=id=>document.getElementById(id).value; const st=g("fcStart"), en=g("fcEnd"); const ms=g("fcMs"), me=g("fcMe"); fcSaveCfg(st&&en?{start:st,end:en,kind:g("fcKind")}:undefined, ms&&me?{start:ms,end:me}:undefined); });
   const n=document.getElementById("fcNoSale"); if(n) n.addEventListener("click",()=>fcSaveCfg(null));
   const nm=document.getElementById("fcNoMic"); if(nm) nm.addEventListener("click",()=>fcSaveCfg(undefined,null));
+})();
+/* ===== 動画分析タブ（/api/live_analytics mode=videos / breakdown） ===== */
+let vdData=null, vdBk=null, vdBusy=false, vdKey="";
+async function vdLoad(){
+  if(vdBusy) return; vdBusy=true;
+  const p=lvPeriod(), key=p.since+"_"+p.until, el=id=>document.getElementById(id);
+  el("vdDesc").textContent=`読み込み中…（${p.since}〜${p.until}）`;
+  try{
+    const [v,b]=await Promise.all([
+      fetch(`/api/live_analytics?mode=videos&since=${p.since}&until=${p.until}`,{credentials:"include"}).then(r=>r.json()),
+      fetch(`/api/live_analytics?mode=breakdown&since=${p.since}&until=${p.until}`,{credentials:"include"}).then(r=>r.json()).catch(()=>null)]);
+    if(!v.ok){ el("vdDesc").textContent="動画データを取得できませんでした: "+(v.message||v.error||""); return; }
+    vdData=v; vdBk=b&&b.ok?b:null; vdKey=key; vdRender();
+  }catch(e){ el("vdDesc").textContent="動画データを取得できませんでした: "+(e&&e.message||e); }
+  finally{ vdBusy=false; }
+}
+function vdRender(){
+  const v=vdData, b=vdBk, el=id=>document.getElementById(id), p=lvPeriod(), n=x=>(Number(x)||0).toLocaleString("ja-JP");
+  const vids=v.videos||[], sold=vids.filter(x=>x.gmv>0);
+  const gmv=b&&b.gmv? b.gmv.video : v.gmvTotal;
+  el("vdDesc").textContent=`${p.since}〜${p.until}／TikTokの分析データは${v.latestAvailableDate?v.latestAvailableDate+"まで":"前日まで"}反映。動画 ${v.fetched}本（全${v.totalCount||v.fetched}本）`;
+  el("vdGmv").textContent=yen(gmv);
+  el("vdGmvD").textContent=b&&b.share? `ショップ全体の${b.share.video}%（全体 ${yk(b.gmv.total)}）`: `動画ごとの合計 ${yk(v.gmvTotal)}`;
+  el("vdSku").textContent=n(vids.reduce((s,x)=>s+x.skuOrders,0));
+  el("vdUnits").textContent=n(v.unitsTotal)+"個";
+  el("vdViews").textContent=n(vids.reduce((s,x)=>s+x.views,0));
+  el("vdViewsD").textContent=b&&b.impressions? `商品インプレッション ${n(b.impressions.video)}／商品ページ閲覧 ${n(b.pageViews&&b.pageViews.video)}`:"";
+  el("vdCnt").textContent=sold.length+"本"; el("vdCntD").textContent=`期間内に視聴・売上があった動画 ${vids.length}本中`;
+  // 投稿月別
+  const bm={}; for(const x of vids){ const m=(x.postedAt||"").slice(0,7)||"不明"; const a=bm[m]||(bm[m]={videos:0,sold:0,gmv:0,units:0,views:0}); a.videos++; if(x.gmv>0)a.sold++; a.gmv+=x.gmv; a.units+=x.unitsSold; a.views+=x.views; }
+  const tot=vids.reduce((s,x)=>s+x.gmv,0)||1;
+  el("vdByMonth").innerHTML=`<table><thead><tr><th>投稿月</th><th style="text-align:right">動画数</th><th style="text-align:right">売上が出た動画</th><th style="text-align:right">GMV</th><th style="text-align:right">構成比</th><th style="text-align:right">販売数</th><th style="text-align:right">視聴</th></tr></thead><tbody>${Object.keys(bm).sort().reverse().map(m=>{const a=bm[m]; return `<tr><td>${m}${m<p.since.slice(0,7)?' <span class="muted">（期間より前の投稿）</span>':''}</td><td>${a.videos}本</td><td>${a.sold}本</td><td><b>${yen(a.gmv)}</b></td><td>${Math.round(a.gmv/tot*1000)/10}%</td><td>${a.units}個</td><td>${n(a.views)}</td></tr>`;}).join("")}</tbody></table>`;
+  el("vdByCreator").innerHTML=`<table><thead><tr><th>アカウント</th><th style="text-align:right">動画数</th><th style="text-align:right">GMV</th><th style="text-align:right">販売数</th><th style="text-align:right">視聴</th></tr></thead><tbody>${(v.byCreator||[]).map(c=>`<tr><td>@${esc(c.username)}</td><td>${c.videos}本</td><td><b>${yen(c.gmv)}</b></td><td>${c.unitsSold}個</td><td>${n(c.views)}</td></tr>`).join("")}</tbody></table>`;
+  vdRenderList();
+}
+function vdRows(){
+  const sort=document.getElementById("vdSort").value, only=document.getElementById("vdOnlySold").checked;
+  let r=(vdData.videos||[]).filter(x=>!only||x.gmv>0);
+  const f={gmv:(a,b)=>b.gmv-a.gmv,views:(a,b)=>b.views-a.views,posted:(a,b)=>String(b.postedAt).localeCompare(String(a.postedAt)),ctr:(a,b)=>(b.ctr||0)-(a.ctr||0)}[sort];
+  return r.slice().sort(f);
+}
+function vdRenderList(){
+  if(!vdData) return; const p=lvPeriod(), n=x=>(Number(x)||0).toLocaleString("ja-JP");
+  const end=new Date(p.until+"T00:00:00+09:00");
+  const rows=vdRows().map(x=>{ const d=(x.postedAt||"").slice(0,10); const age=d? Math.max(0,Math.round((end-new Date(d+"T00:00:00+09:00"))/864e5)):null;
+    return `<tr><td class="lvnm">${esc((x.title||"(タイトルなし)").slice(0,70))}<div class="muted" style="font-size:11px">@${esc(x.username)}</div></td><td>${esc(d)}<div class="muted" style="font-size:11px">${age==null?"":"期間末まで"+age+"日"}</div></td><td><b>${yen(x.gmv)}</b></td><td>${x.skuOrders}</td><td>${x.unitsSold}個</td><td>${n(x.views)}</td><td>${x.ctr!=null?(Math.round(x.ctr*10000)/100)+"%":"—"}</td><td style="white-space:normal;text-align:left;font-size:12px">${esc((x.products||[]).map(p=>p.name).join(" / ").slice(0,80))}</td></tr>`; }).join("");
+  document.getElementById("vdList").innerHTML=rows? `<table><thead><tr><th class="lvnm">動画</th><th>投稿日</th><th style="text-align:right">GMV</th><th style="text-align:right">SKU注文</th><th style="text-align:right">販売数</th><th style="text-align:right">視聴</th><th style="text-align:right">CTR</th><th>紐づく商品</th></tr></thead><tbody>${rows}</tbody></table>`:`<div class="muted">該当する動画がありません。</div>`;
+}
+(function(){
+  const s=document.getElementById("vdSort"); if(s) s.addEventListener("change",vdRenderList);
+  const o=document.getElementById("vdOnlySold"); if(o) o.addEventListener("change",vdRenderList);
+  const c=document.getElementById("vdCsv"); if(c) c.addEventListener("click",()=>{ if(!vdData) return;
+    const q=x=>'"'+String(x==null?"":x).replace(/"/g,'""')+'"';
+    const lines=[["動画ID","タイトル","アカウント","投稿日","GMV","SKU注文","販売数","視聴","CTR","商品"].map(q).join(",")].concat(vdRows().map(x=>[x.id,x.title,x.username,(x.postedAt||"").slice(0,10),Math.round(x.gmv),x.skuOrders,x.unitsSold,x.views,x.ctr,(x.products||[]).map(p=>p.name).join(" / ")].map(q).join(",")));
+    const p=lvPeriod(); const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["﻿"+lines.join("\n")],{type:"text/csv"})); a.download=`動画別実績_${p.since}_${p.until}.csv`; a.click(); });
+  // タブを開いたとき・期間が変わったときに読み込む
+  setInterval(()=>{ const pn=document.getElementById("panel-video"); if(!pn||!pn.classList.contains("active")||vdBusy) return; const p=lvPeriod(); if(p.since+"_"+p.until!==vdKey) vdLoad(); },1500);
 })();
 loadAll();
 fcLoad();
