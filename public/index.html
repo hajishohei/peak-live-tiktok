@@ -3209,7 +3209,11 @@ async function cohLoad(){
   const R=j.repeatRates||{}, rp=j.repeaters||{};
   const kpi=(l,v,d)=>`<div class="kpi"><div class="label">${l}</div><div class="val">${v}</div><div class="delta">${d||""}</div></div>`;
   const dist=o=>Object.entries(o||{}).map(([k,v])=>`${esc(k)} ${p(v)}`).join("／");
-  const cohRows=(j.cohorts||[]).slice().reverse().map(c=>`<tr><td>${esc(c.month)}</td><td>${c.newBuyers.toLocaleString()}人</td><td>${yen(c.firstOrderAvg)}</td><td>${p(c.repeat30)}</td><td>${p(c.repeat60)}</td><td><b>${p(c.repeat90)}</b></td><td>${p(c.repeat180)}</td><td>${p(c.repeatEver)}</td><td>${yen((c.salesPerNew||[]).reduce((a,x)=>a+x,0))}</td></tr>`).join("");
+  // その月に初めて買った全員が d 日経過してから率を出す（途中の月は一部の人だけの率になり、誤解を招くため「集計中」）
+  const todayJ=new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
+  const done=(m,d)=>{ const [y,mo]=m.split("-").map(Number); const end=new Date(Date.UTC(y,mo,0)); end.setUTCDate(end.getUTCDate()+d); return end.toISOString().slice(0,10)<todayJ; };
+  const pc=(c,d)=>done(c.month,d)?p(c["repeat"+d]):`<span class="muted" style="font-size:11px">集計中</span>`;
+  const cohRows=(j.cohorts||[]).slice().reverse().filter(c=>c.month<todayJ.slice(0,7)).map(c=>`<tr><td>${esc(c.month)}</td><td>${c.newBuyers.toLocaleString()}人</td><td>${yen(c.firstOrderAvg)}</td><td>${pc(c,30)}</td><td>${pc(c,60)}</td><td><b>${pc(c,90)}</b></td><td>${pc(c,180)}</td><td>${p(c.repeatEver)}</td><td>${yen((c.salesPerNew||[]).reduce((a,x)=>a+x,0))}</td></tr>`).join("");
   const mRows=(j.monthly||[]).slice().reverse().filter(m=>!m.isDataStart).map(m=>{ const t=m.newSales+m.returningSales; return `<tr><td>${esc(m.month)}${m.partial?"（途中）":""}</td><td>${yen(t)}</td><td>${yen(m.newSales)}</td><td>${m.newBuyers.toLocaleString()}人</td><td>${yen(m.returningSales)}</td><td>${m.returningBuyers.toLocaleString()}人</td><td>${t?(m.returningSales/t*100).toFixed(1)+"%":"—"}</td></tr>`; }).join("");
   const curve=(j.curve||[]).map(c=>`<tr><td>${c.k===0?"初回の月":c.k+"か月後"}</td><td>${p(c.activeRate)}</td><td>${yen(c.salesPerNew)}</td><td>${yen(c.cumSalesPerNew)}</td><td class="muted">${c.buyers.toLocaleString()}人</td></tr>`).join("");
   el.className=""; el.innerHTML=`
@@ -3226,7 +3230,7 @@ async function cohLoad(){
     ${kpi("買う月の割合",p(rp.activeMonthShare),"初回の月から今月までのうち")}
   </div>
   <p class="desc" style="margin:4px 0">購入間隔：${dist(rp.intervalDist)}<br>購入回数：${dist(rp.freqDist)}</p>
-  <h3 style="font-size:14px;margin:14px 0 6px">初めて買った月ごとのリピート率</h3>
+  <h3 style="font-size:14px;margin:14px 0 6px">初めて買った月ごとのリピート率</h3><p class="desc" style="margin:0 0 4px">「集計中」＝その月に初めて買った人の全員が、まだその日数を経過していない（月末からその日数が経てば表示）。</p>
   <div style="overflow:auto"><table><thead><tr><th>初回の月</th><th>新規顧客</th><th>初回の平均額</th><th>30日</th><th>60日</th><th>90日</th><th>180日</th><th>これまでに</th><th>1人あたり累計売上</th></tr></thead><tbody>${cohRows}</tbody></table></div>
   <h3 style="font-size:14px;margin:14px 0 6px">初回から何か月後まで買っているか（全コホートの平均）</h3>
   <div style="overflow:auto"><table><thead><tr><th>経過</th><th>買った人の割合</th><th>新規1人あたり売上</th><th>累計</th><th>対象</th></tr></thead><tbody>${curve}</tbody></table></div>
