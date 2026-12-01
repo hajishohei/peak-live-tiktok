@@ -20,7 +20,7 @@ const API_BASE = "https://open-api.tiktokglobalshop.com";
 // ===== 原価（在庫管理シートの基準仕入単価） =====
 // 優先: ①シートのSKU（sku_id）②シートの商品（product_id）③シートの商品名 ④推定（上代×係数）
 const ASSUME_RATE = 0.5;
-export { applyCosts, applyTTInventory, callTT, isExpiredAuth, buildAndSaveSnapshot, getShop, getAllProducts, saveLiveDaily, loadLiveDaily, saveLiveDailyBulk, loadShippingMonthly, saveShippingMonthly, deleteShippingMonthly, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache };
+export { applyCosts, applyTTInventory, callTT, isExpiredAuth, buildAndSaveSnapshot, snapshotNeedsRebuild, getShop, getAllProducts, saveLiveDaily, loadLiveDaily, saveLiveDailyBulk, loadShippingMonthly, saveShippingMonthly, deleteShippingMonthly, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache };
 // 商品グループ（product_id → 無ければ商品名）でシートを引く
 function sheetGroup(sheet, productId, name) {
   return (productId && sheet.byProduct.get(String(productId))) || sheet.byName.get(sheetNorm(name)) || null;
@@ -356,6 +356,16 @@ function trimOrder(o) {
 function blobConfigured() {
   // KVバインディング(DATA)の有無で判定
   return r2Configured();
+}
+// 履歴スナップショットの自動更新判定（毎日の定期処理から呼ぶ）：無い／版数が古い／7日以上前 なら作り直す
+const SNAPSHOT_AUTO_DAYS = 7;
+async function snapshotNeedsRebuild() {
+  const snap = await loadSnapshot();
+  if (!snap) return { rebuild: true, reason: "スナップショットなし" };
+  if ((snap.schemaVersion || 1) < SNAPSHOT_SCHEMA) return { rebuild: true, reason: "版数が古い " + snap.schemaVersion + "→" + SNAPSHOT_SCHEMA };
+  const ageDays = (Date.now() - (snap.builtAt || 0)) / 86400000;
+  if (ageDays >= SNAPSHOT_AUTO_DAYS) return { rebuild: true, reason: Math.floor(ageDays) + "日前" };
+  return { rebuild: false, reason: Math.floor(ageDays) + "日前に更新済み" };
 }
 async function loadSnapshot() {
   if (snapMem && Date.now() - snapMem._ts < ORDER_TTL_MS) return snapMem;

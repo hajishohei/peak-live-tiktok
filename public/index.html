@@ -1462,7 +1462,7 @@ function renderSnapBar(){
     else if(s.coldInit) head=`📦 現在は直近ぶんのみの暫定表示です（全期間の履歴が未構築）`;
     else if(s.schemaStale) head=`📦 履歴スナップショットの形式が古く、一部期間で新項目（TT負担クーポン等）が欠けています`;
     else head=`📦 履歴スナップショットが${ageDays}日前から未更新です`;
-    bar.innerHTML=`${head} <b style="color:#b3261e">— 「履歴を更新」を押してください（月1回でOK）</b> <button class="primary" id="snapUpdate" style="margin-left:10px">🔄 履歴を更新</button> <span class="muted" id="snapMsg"></span>`;
+    bar.innerHTML=`${head} <b style="color:#b3261e">— 毎晩23:50に自動で更新されます（すぐ更新したいときだけ押してください）</b> <button class="primary" id="snapUpdate" style="margin-left:10px">🔄 履歴を更新</button> <span class="muted" id="snapMsg"></span>`;
   }
   const btn=document.getElementById("snapUpdate"); if(btn) btn.addEventListener("click",(e)=>{ e.preventDefault(); updateSnapshot(); });
 }

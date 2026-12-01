@@ -7,7 +7,7 @@ import live_ingest from "../api/live_ingest.js";
 import live_sessions from "../api/live_sessions.js";
 import order_probe from "../api/order_probe.js";
 import product_analytics from "../api/product_analytics.js";
-import query from "../api/query.js";
+import query, { snapshotNeedsRebuild } from "../api/query.js";
 import returns_probe from "../api/returns_probe.js";
 import shipping_cost from "../api/shipping_cost.js";
 import sheet_sync from "../api/sheet_sync.js";
@@ -112,6 +112,14 @@ export default {
   async scheduled(event, env, ctx) {
     const res = await vercelAdapter(HANDLERS.stock_snapshot, new Request("https://cron.local/api/stock_snapshot"));
     console.log("stock_snapshot", await res.text());
+    // 履歴スナップショットの自動更新（7日以上前・版数が古いときだけ。以前は画面の「履歴を更新」ボタンを手で押していた）
+    try {
+      const need = await snapshotNeedsRebuild();
+      if (need.rebuild) {
+        const r0 = await vercelAdapter(HANDLERS.snapshot, new Request("https://cron.local/api/snapshot", { method: "POST" }));
+        console.log("snapshot rebuild", need.reason, (await r0.text()).slice(0, 200));
+      } else console.log("snapshot skip", need.reason);
+    } catch (e) { console.log("snapshot failed", String(e)); }
     // 月次の締め：月末から20日を過ぎた月の注文・返金を確定データとして保存（400日を過ぎても残す）
     try {
       const r2 = await vercelAdapter(HANDLERS.query, new Request("https://cron.local/api/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "close_months" }) }));
