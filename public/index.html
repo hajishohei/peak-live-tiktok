@@ -239,8 +239,6 @@ th { top:var(--stickyTop,0px); }
     <div class="navgrp">顧客・実行</div>
     <a class="tab" href="#customers" data-tab="customers">顧客</a>
     <a class="tab" href="#action" data-tab="action">アクション</a>
-    <div class="navgrp">AI</div>
-    <a class="tab" href="#ask" data-tab="ask">🤖 AIに聞く</a>
   </nav>
 </aside>
 <div class="wrap">
@@ -823,22 +821,6 @@ th { top:var(--stickyTop,0px); }
       <div id="vdList"></div></div>
   </div>
 
-  <div class="panel" id="panel-ask">
-    <div class="card" style="padding:14px 18px">
-      <h2>🤖 AIに聞く（Claude）</h2>
-      <p class="desc">このダッシュボードの数字（上で選んでいる集計期間の売上・商品・顧客、月ごとの推移、リピート分析、着地予想）をClaudeに渡して答えさせます。数字はこのツールの売上定義のままです。答えは必ず元の数字で確かめてから使ってください。</p>
-      <div id="askLog" style="display:flex;flex-direction:column;gap:10px;margin:8px 0 12px;max-height:60vh;overflow:auto"></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px" id="askSuggest"></div>
-      <div style="display:flex;gap:8px;align-items:flex-end">
-        <textarea id="askInput" rows="3" style="flex:1;font-size:14px;padding:8px;border-radius:8px;border:1px solid #d8d6cf;font-family:inherit" placeholder="例：今月の売上が先月より落ちている理由は？ どの商品を追加で仕入れるべき？"></textarea>
-        <div style="display:flex;flex-direction:column;gap:6px">
-          <button class="mini primary" id="askBtn" onclick="askSend()">送信</button>
-          <button class="mini" onclick="askReset()">会話をリセット</button>
-        </div>
-      </div>
-      <p class="note" id="askNote" style="margin:6px 0 0;font-size:11.5px"></p>
-    </div>
-  </div>
   <div class="panel" id="panel-action">
     <div class="card">
       <h2>📋 アクションプラン（スケジュール・実行管理）</h2>
@@ -968,6 +950,32 @@ th { top:var(--stickyTop,0px); }
 </div>
 </div><!-- /.app -->
 
+<!-- AIに聞く（右下のチャット） -->
+<style>
+#askFab{position:fixed;right:22px;bottom:22px;z-index:9000;width:58px;height:58px;border-radius:50%;border:none;background:#1f2a44;color:#fff;font-size:26px;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer}
+#askFab:hover{transform:scale(1.05)}
+#askBox{position:fixed;right:22px;bottom:92px;z-index:9001;width:420px;max-width:calc(100vw - 24px);height:620px;max-height:calc(100vh - 120px);background:#fff;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.25);display:none;flex-direction:column;overflow:hidden;border:1px solid #e4e2dc}
+#askBox.open{display:flex}
+#askHead{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:#1f2a44;color:#fff;font-weight:700;font-size:14px}
+#askHead button{background:none;border:none;color:#fff;font-size:13px;cursor:pointer;opacity:.85}
+#askLog{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;background:#faf9f6}
+#askSuggest{display:flex;flex-direction:column;gap:6px;padding:0 12px 8px;background:#faf9f6}
+#askSuggest button{text-align:left;font-size:12.5px;padding:7px 10px;border-radius:10px;border:1px solid #dcd9d0;background:#fff;cursor:pointer}
+#askFoot{display:flex;gap:8px;padding:10px;border-top:1px solid #eee;background:#fff;align-items:flex-end}
+#askInput{flex:1;font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid #d8d6cf;font-family:inherit;resize:none}
+#askBtn{background:#1f2a44;color:#fff;border:none;border-radius:10px;padding:9px 14px;font-size:13px;cursor:pointer}
+#askBtn:disabled{opacity:.5}
+#askNote{font-size:10.5px;color:#999;padding:0 12px 8px;background:#fff;margin:0}
+@media (max-width:600px){#askBox{right:6px;left:6px;width:auto;bottom:84px;height:calc(100vh - 110px)}#askFab{right:14px;bottom:14px}}
+</style>
+<button id="askFab" title="AIに聞く" onclick="askToggle()">🤖</button>
+<div id="askBox" role="dialog" aria-label="AIに聞く">
+  <div id="askHead"><span>🤖 AIに聞く</span><span><button onclick="askReset()">リセット</button> <button onclick="askToggle(false)" style="font-size:18px">×</button></span></div>
+  <div id="askLog"><div style="font-size:12px;color:#777;line-height:1.6">このダッシュボードの数字（選んでいる期間・今月/先月/先々月の商品別・月別推移・リピート分析・着地予想）をもとにClaudeが答えます。答えは元の数字で確かめてから使ってください。</div></div>
+  <div id="askSuggest"></div>
+  <div id="askFoot"><textarea id="askInput" rows="2" placeholder="質問を入力（⌘+Enterで送信）"></textarea><button id="askBtn" onclick="askSend()">送信</button></div>
+  <p id="askNote"></p>
+</div>
 <script>
 const yen=n=>"¥"+Math.round(Number(n)||0).toLocaleString("ja-JP");
 const yk=n=>{n=Number(n)||0; return Math.abs(n)>=10000? "¥"+(n/10000).toFixed(1)+"万" : yen(n);};
@@ -3241,7 +3249,9 @@ async function cohLoad(){
 /* ===== AIに聞く（/api/query mode:ask → Claude API） ===== */
 let ASK_HIST=[];
 const ASK_SUG=["今月の着地はどうなりそう？ 何をすれば上振れする？","先月と比べて売上が変わった理由を商品・顧客の面から説明して","リピート率を上げるために、どの商品・どの顧客に何をすべき？","在庫を追加で仕入れるべき商品と、止めるべき商品は？"];
-(function(){ const s=document.getElementById("askSuggest"); if(!s) return; s.innerHTML=ASK_SUG.map((q,i)=>`<button class="mini" onclick="document.getElementById('askInput').value=ASK_SUG[${i}];askSend()">${esc(q)}</button>`).join(""); })();
+function askToggle(open){ const b=document.getElementById("askBox"); const o=open===undefined?!b.classList.contains("open"):open; b.classList.toggle("open",o); if(o) setTimeout(()=>document.getElementById("askInput").focus(),50); }
+function askSugRender(){ const s=document.getElementById("askSuggest"); if(!s) return; s.style.display=ASK_HIST.length?"none":"flex"; s.innerHTML=ASK_SUG.map((q,i)=>`<button onclick="document.getElementById('askInput').value=ASK_SUG[${i}];askSend()">${esc(q)}</button>`).join(""); }
+if(location.hash==="#ask"){ try{ history.replaceState(null,"","#overview"); }catch(e){} setTimeout(()=>askToggle(true),300); }
 function askCtx(){
   const D=DATA||{}; const t=D.totals||{};
   const top=(arr,n)=>(arr||[]).slice(0,n).map(x=>({name:x.name,sales:Math.round(x.net||x.sales||0),units:x.units,orders:x.orders,grossProfit:x.grossProfit!=null?Math.round(x.grossProfit):undefined,stock:x.ttStock!=null?x.ttStock:x.stock,newBuyers:x.newBuyers,existBuyers:x.existBuyers}));
@@ -3259,13 +3269,13 @@ function askCtx(){
 }
 function askAdd(role,text){
   const log=document.getElementById("askLog"); const d=document.createElement("div");
-  d.style.cssText=role==="user"?"align-self:flex-end;background:#eef3ff;border-radius:10px;padding:8px 12px;max-width:85%;white-space:pre-wrap;font-size:13.5px":"align-self:flex-start;background:#f6f5f1;border-radius:10px;padding:10px 14px;max-width:95%;white-space:pre-wrap;font-size:13.5px;line-height:1.7";
+  d.style.cssText=role==="user"?"align-self:flex-end;background:#1f2a44;color:#fff;border-radius:14px 14px 4px 14px;padding:8px 12px;max-width:85%;white-space:pre-wrap;font-size:13px":"align-self:flex-start;background:#fff;border:1px solid #e8e6df;border-radius:14px 14px 14px 4px;padding:10px 12px;max-width:92%;white-space:pre-wrap;font-size:13px;line-height:1.7";
   d.textContent=text; log.appendChild(d); log.scrollTop=log.scrollHeight; return d;
 }
 async function askSend(){
   const inp=document.getElementById("askInput"); const q=inp.value.trim(); if(!q) return;
   if(!DATA){ document.getElementById("askNote").textContent="ダッシュボードの読み込みが終わってから送ってください。"; return; }
-  inp.value=""; askAdd("user",q); const wait=askAdd("assistant","考え中…"); document.getElementById("askBtn").disabled=true;
+  inp.value=""; document.getElementById("askSuggest").style.display="none"; askAdd("user",q); const wait=askAdd("assistant","考え中…"); document.getElementById("askBtn").disabled=true;
   try{
     const j=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"ask",question:q,history:ASK_HIST.slice(-8),context:askCtx()})}).then(x=>x.json());
     if(!j.ok){ wait.textContent="エラー："+(j.error||"不明"); }
@@ -3274,11 +3284,12 @@ async function askSend(){
   }catch(e){ wait.textContent="通信エラー："+e; }
   document.getElementById("askBtn").disabled=false;
 }
-function askReset(){ ASK_HIST=[]; document.getElementById("askLog").innerHTML=""; document.getElementById("askNote").textContent=""; }
+function askReset(){ ASK_HIST=[]; const l=document.getElementById("askLog"); l.innerHTML=""; document.getElementById("askNote").textContent=""; askSugRender(); }
 document.getElementById("askInput")&&document.getElementById("askInput").addEventListener("keydown",e=>{ if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){ e.preventDefault(); askSend(); } });
 loadAll();
 fcLoad();
 cohLoad();
+askSugRender();
 lvBoot();   // LIVE分析は待たずに並行で読み込む（タブを開いたときには揃っている状態にする）
 </script>
 </body>
