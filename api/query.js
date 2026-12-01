@@ -470,7 +470,9 @@ const ASK_SYSTEM = `あなたは株式会社HarboRのEC事業「PeaK TOKYO」（
 - 結論を最初に1〜2行で書く。その後に根拠の数字と、具体的な打ち手を番号付きで書く。
 - 数字は必ずデータから引用し、どの項目の数字かがわかるように書く。データにない数字を作らない。推測するときは「推測」と明記する。
 - データで答えられない質問は、何のデータがあれば答えられるかを書く。
-- 金額は「1,234,567円」の形。前置きや締めの挨拶は書かない。`;
+- 金額は「1,234,567円」の形。前置きや締めの挨拶は書かない。
+- 見出しは「■」、箇条書きは「・」か「1.」を使い、Markdownの記号（**や#）は使わない。全体で800字程度までに収める。
+- データの「months」は月ごとの集計（今月は途中）、「period」と「totals」「topProducts」は画面で選んでいる期間、「monthly」は全期間の月別推移、「cohort」はリピート分析、「forecast」は今月の着地予想。`;
 async function askClaude(body) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return { ok: false, error: "Claude APIキーが未設定です（Cloudflare Workers のシークレット ANTHROPIC_API_KEY）" };
@@ -491,7 +493,7 @@ async function askClaude(body) {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model, max_tokens: 2500, system: ASK_SYSTEM, messages }),
+    body: JSON.stringify({ model, max_tokens: 12000, system: ASK_SYSTEM, messages }),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) return { ok: false, error: `Claude API ${r.status}: ${(j.error && j.error.message) || "エラー"}` };
@@ -1563,7 +1565,31 @@ export default async function handler(req, res) {
     }
     // AIに聞く：画面の数字（context）と質問をClaude APIに渡して答えを返す。APIキーはWorkerのシークレット ANTHROPIC_API_KEY
     if (mode === "ask") {
-      res.status(200).json(await askClaude(body || {}));
+      // 画面で選んだ期間に加え、今月・先月・先々月の数字（商品別を含む）をサーバー側で足して渡す
+      const months = {};
+      try {
+        const rf = await getRefundsByOrder(env, shop.cipher);
+        const cur = new Date(Date.now() + 9 * 3600 * 1000);
+        for (let i = 0; i < 3; i++) {
+          const d = new Date(Date.UTC(cur.getUTCFullYear(), cur.getUTCMonth() - i, 1));
+          const m = d.toISOString().slice(0, 7);
+          const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+          const R = resolveRange(m + "-01", i === 0 ? "today" : last);
+          const a = aggregate(allOrders, R.ge, R.lt, rf.byOrder);
+          const t = a.totals || {};
+          const prod = (arr, n) => (arr || []).slice(0, n).map((x) => ({ name: x.name, sales: x.net, units: x.units, orders: x.orders, newBuyers: x.newBuyers, existBuyers: x.existBuyers }));
+          months[m] = {
+            range: [R.sinceStr, R.untilStr], partial: i === 0,
+            totals: { sales: Math.round(t.sales || 0), orders: t.orders, units: t.units, aov: Math.round(t.aov || 0), refunded: Math.round(t.refundedAmt || 0) },
+            cancellations: a.cancellations ? { count: a.cancellations.count, rate: a.cancellations.rate } : null,
+            customers: a.customers ? Object.fromEntries(Object.entries(a.customers).filter(([, v]) => typeof v !== "object")) : null,
+            topProducts: prod(a.products, 30),
+          };
+        }
+      } catch (e) { months.error = String((e && e.message) || e); }
+      const b = body || {};
+      b.context = { ...(b.context || {}), months };
+      res.status(200).json(await askClaude(b));
       return;
     }
     // 事業部の売上管理シート（R8 随時売上）に貼る月次明細。ツールの売上と1円単位で一致する。
