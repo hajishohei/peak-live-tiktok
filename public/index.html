@@ -952,25 +952,31 @@ th { top:var(--stickyTop,0px); }
 
 <!-- AIに聞く（右下のチャット） -->
 <style>
-#askFab{position:fixed;right:22px;bottom:22px;z-index:9000;width:58px;height:58px;border-radius:50%;border:none;background:#1f2a44;color:#fff;font-size:26px;box-shadow:0 6px 18px rgba(0,0,0,.25);cursor:pointer}
-#askFab:hover{transform:scale(1.05)}
+#askFab{position:fixed;right:24px;bottom:24px;z-index:9000;height:52px;padding:0 20px 0 16px;border-radius:26px;border:1px solid rgba(255,255,255,.12);background:linear-gradient(135deg,#141b2d 0%,#2a3658 100%);color:#fff;display:flex;align-items:center;gap:9px;font:600 14px/1 inherit;letter-spacing:.02em;box-shadow:0 10px 28px rgba(20,27,45,.35),0 2px 6px rgba(20,27,45,.2);cursor:pointer;transition:transform .18s ease,box-shadow .18s ease}
+#askFab:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(20,27,45,.42),0 3px 8px rgba(20,27,45,.22)}
+#askFab .ic{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#f3d58a,#e9a86b);color:#1c2337}
+#askFab.on{padding:0;width:52px;justify-content:center}
+#askFab.on .lb{display:none}
+.askAv{flex:0 0 26px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#f3d58a,#e9a86b);color:#1c2337}
 #askBox{position:fixed;right:22px;bottom:92px;z-index:9001;width:420px;max-width:calc(100vw - 24px);height:620px;max-height:calc(100vh - 120px);background:#fff;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.25);display:none;flex-direction:column;overflow:hidden;border:1px solid #e4e2dc}
 #askBox.open{display:flex}
-#askHead{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:#1f2a44;color:#fff;font-weight:700;font-size:14px}
+#askHead{display:flex;align-items:center;justify-content:space-between;padding:13px 14px;background:linear-gradient(135deg,#141b2d 0%,#2a3658 100%);color:#fff;font-weight:700;font-size:14px}
+#askHead .ttl{display:flex;align-items:center;gap:9px}
+#askHead .ttl small{display:block;font-weight:400;font-size:11px;opacity:.7;margin-top:2px}
 #askHead button{background:none;border:none;color:#fff;font-size:13px;cursor:pointer;opacity:.85}
 #askLog{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;background:#faf9f6}
 #askSuggest{display:flex;flex-direction:column;gap:6px;padding:0 12px 8px;background:#faf9f6}
 #askSuggest button{text-align:left;font-size:12.5px;padding:7px 10px;border-radius:10px;border:1px solid #dcd9d0;background:#fff;cursor:pointer}
 #askFoot{display:flex;gap:8px;padding:10px;border-top:1px solid #eee;background:#fff;align-items:flex-end}
 #askInput{flex:1;font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid #d8d6cf;font-family:inherit;resize:none}
-#askBtn{background:#1f2a44;color:#fff;border:none;border-radius:10px;padding:9px 14px;font-size:13px;cursor:pointer}
+#askBtn{background:#141b2d;color:#fff;border:none;border-radius:10px;padding:9px 14px;font-size:13px;cursor:pointer}
 #askBtn:disabled{opacity:.5}
 #askNote{font-size:10.5px;color:#999;padding:0 12px 8px;background:#fff;margin:0}
 @media (max-width:600px){#askBox{right:6px;left:6px;width:auto;bottom:84px;height:calc(100vh - 110px)}#askFab{right:14px;bottom:14px}}
 </style>
-<button id="askFab" title="AIに聞く" onclick="askToggle()">🤖</button>
+<button id="askFab" title="AIに聞く" onclick="askToggle()"><span class="ic"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M11 2.5c.4 3.9 1.7 6.4 3.6 8.1 1.8 1.6 4.2 2.4 6.9 2.7-2.7.3-5.1 1.1-6.9 2.7-1.9 1.7-3.2 4.2-3.6 8.1-.4-3.9-1.7-6.4-3.6-8.1C5.6 14.4 3.2 13.6.5 13.3c2.7-.3 5.1-1.1 6.9-2.7C9.3 8.9 10.6 6.4 11 2.5z" fill="currentColor"/><path d="M19.5 1c.15 1.4.6 2.3 1.3 2.9.65.6 1.5.9 2.5 1-1 .1-1.85.4-2.5 1-.7.6-1.15 1.5-1.3 2.9-.15-1.4-.6-2.3-1.3-2.9-.65-.6-1.5-.9-2.5-1 1-.1 1.85-.4 2.5-1 .7-.6 1.15-1.5 1.3-2.9z" fill="currentColor" opacity=".75"/></svg></span><span class="lb">AIに聞く</span></button>
 <div id="askBox" role="dialog" aria-label="AIに聞く">
-  <div id="askHead"><span>🤖 AIに聞く</span><span><button onclick="askReset()">リセット</button> <button onclick="askToggle(false)" style="font-size:18px">×</button></span></div>
+  <div id="askHead"><span class="ttl"><span class="askAv"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M11 2.5c.4 3.9 1.7 6.4 3.6 8.1 1.8 1.6 4.2 2.4 6.9 2.7-2.7.3-5.1 1.1-6.9 2.7-1.9 1.7-3.2 4.2-3.6 8.1-.4-3.9-1.7-6.4-3.6-8.1C5.6 14.4 3.2 13.6.5 13.3c2.7-.3 5.1-1.1 6.9-2.7C9.3 8.9 10.6 6.4 11 2.5z" fill="currentColor"/><path d="M19.5 1c.15 1.4.6 2.3 1.3 2.9.65.6 1.5.9 2.5 1-1 .1-1.85.4-2.5 1-.7.6-1.15 1.5-1.3 2.9-.15-1.4-.6-2.3-1.3-2.9-.65-.6-1.5-.9-2.5-1 1-.1 1.85-.4 2.5-1 .7-.6 1.15-1.5 1.3-2.9z" fill="currentColor" opacity=".75"/></svg></span><span>AIアシスタント<small>ダッシュボードの数字をもとに回答</small></span></span><span><button onclick="askReset()">リセット</button> <button onclick="askToggle(false)" style="font-size:18px">×</button></span></div>
   <div id="askLog"><div style="font-size:12px;color:#777;line-height:1.6">このダッシュボードの数字（選んでいる期間・今月/先月/先々月の商品別・月別推移・リピート分析・着地予想）をもとにClaudeが答えます。答えは元の数字で確かめてから使ってください。</div></div>
   <div id="askSuggest"></div>
   <div id="askFoot"><textarea id="askInput" rows="2" placeholder="質問を入力（⌘+Enterで送信）"></textarea><button id="askBtn" onclick="askSend()">送信</button></div>
@@ -1470,7 +1476,7 @@ function renderSnapBar(){
     else if(s.coldInit) head=`📦 現在は直近ぶんのみの暫定表示です（全期間の履歴が未構築）`;
     else if(s.schemaStale) head=`📦 履歴スナップショットの形式が古く、一部期間で新項目（TT負担クーポン等）が欠けています`;
     else head=`📦 履歴スナップショットが${ageDays}日前から未更新です`;
-    bar.innerHTML=`${head} <b style="color:#b3261e">— 毎晩23:50に自動で更新されます（すぐ更新したいときだけ押してください）</b> <button class="primary" id="snapUpdate" style="margin-left:10px">🔄 履歴を更新</button> <span class="muted" id="snapMsg"></span>`;
+    bar.innerHTML=`${head} <b style="color:#b3261e">— 毎晩23:50の自動処理で更新されます（操作は不要です）</b> <button class="primary" id="snapUpdate" style="margin-left:10px">🔄 履歴を更新</button> <span class="muted" id="snapMsg"></span>`;
   }
   const btn=document.getElementById("snapUpdate"); if(btn) btn.addEventListener("click",(e)=>{ e.preventDefault(); updateSnapshot(); });
 }
@@ -3248,8 +3254,9 @@ async function cohLoad(){
 
 /* ===== AIに聞く（/api/query mode:ask → Claude API） ===== */
 let ASK_HIST=[];
+const ASK_SPARK='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M11 2.5c.4 3.9 1.7 6.4 3.6 8.1 1.8 1.6 4.2 2.4 6.9 2.7-2.7.3-5.1 1.1-6.9 2.7-1.9 1.7-3.2 4.2-3.6 8.1-.4-3.9-1.7-6.4-3.6-8.1C5.6 14.4 3.2 13.6.5 13.3c2.7-.3 5.1-1.1 6.9-2.7C9.3 8.9 10.6 6.4 11 2.5z" fill="currentColor"/><path d="M19.5 1c.15 1.4.6 2.3 1.3 2.9.65.6 1.5.9 2.5 1-1 .1-1.85.4-2.5 1-.7.6-1.15 1.5-1.3 2.9-.15-1.4-.6-2.3-1.3-2.9-.65-.6-1.5-.9-2.5-1 1-.1 1.85-.4 2.5-1 .7-.6 1.15-1.5 1.3-2.9z" fill="currentColor" opacity=".75"/></svg>';
 const ASK_SUG=["今月の着地はどうなりそう？ 何をすれば上振れする？","先月と比べて売上が変わった理由を商品・顧客の面から説明して","リピート率を上げるために、どの商品・どの顧客に何をすべき？","在庫を追加で仕入れるべき商品と、止めるべき商品は？"];
-function askToggle(open){ const b=document.getElementById("askBox"); const o=open===undefined?!b.classList.contains("open"):open; b.classList.toggle("open",o); if(o) setTimeout(()=>document.getElementById("askInput").focus(),50); }
+function askToggle(open){ const b=document.getElementById("askBox"); const o=open===undefined?!b.classList.contains("open"):open; b.classList.toggle("open",o); const f=document.getElementById("askFab"); f.classList.toggle("on",o); f.querySelector(".ic").innerHTML=o?'<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>':ASK_SPARK; if(o) setTimeout(()=>document.getElementById("askInput").focus(),50); }
 function askSugRender(){ const s=document.getElementById("askSuggest"); if(!s) return; s.style.display=ASK_HIST.length?"none":"flex"; s.innerHTML=ASK_SUG.map((q,i)=>`<button onclick="document.getElementById('askInput').value=ASK_SUG[${i}];askSend()">${esc(q)}</button>`).join(""); }
 if(location.hash==="#ask"){ try{ history.replaceState(null,"","#overview"); }catch(e){} setTimeout(()=>askToggle(true),300); }
 function askCtx(){
@@ -3270,7 +3277,10 @@ function askCtx(){
 function askAdd(role,text){
   const log=document.getElementById("askLog"); const d=document.createElement("div");
   d.style.cssText=role==="user"?"align-self:flex-end;background:#1f2a44;color:#fff;border-radius:14px 14px 4px 14px;padding:8px 12px;max-width:85%;white-space:pre-wrap;font-size:13px":"align-self:flex-start;background:#fff;border:1px solid #e8e6df;border-radius:14px 14px 14px 4px;padding:10px 12px;max-width:92%;white-space:pre-wrap;font-size:13px;line-height:1.7";
-  d.textContent=text; log.appendChild(d); log.scrollTop=log.scrollHeight; return d;
+  d.textContent=text;
+  if(role!=="user"){ const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;align-items:flex-start;align-self:flex-start;max-width:96%"; const av=document.createElement("span"); av.className="askAv"; av.innerHTML=ASK_SPARK.replace(/16/g,"13"); row.appendChild(av); d.style.maxWidth="100%"; row.appendChild(d); log.appendChild(row); }
+  else log.appendChild(d);
+  log.scrollTop=log.scrollHeight; return d;
 }
 async function askSend(){
   const inp=document.getElementById("askInput"); const q=inp.value.trim(); if(!q) return;

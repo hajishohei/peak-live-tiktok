@@ -304,7 +304,7 @@ const LOOKBACK_DAYS = 400;          // スナップショット未設定時の�
 const COLD_INIT_DAYS = 90;          // H-1: スナップショット不在の初回は直近この日数だけ取得（フル400日はHobbyでタイムアウトするため）。全期間は /api/snapshot（履歴を更新）で後追い構築。
 const SNAPSHOT_SCHEMA = 5;          // H-5: trimOrderの構造版数（tt_funded/user_id/buyer_name を含む=2、list_total(上代)を含む=3、product_id/sku_id(シート原価の照合用)を含む=4、売上定義用の sub_total・送料・明細ID/明細割引を含む=5）。古い版数のスナップショットは再構築を促す。
 const SNAPSHOT_OVERLAP_DAYS = 1;    // 直近の状態変化(キャンセル等)を取りこぼさない重複日数
-const REFRESH_MIN_DAYS = 45;        // 直近この日数は毎回再取得し、最新項目(TT負担クーポン等)で上書き
+const REFRESH_MIN_DAYS = 52;       // 締め前の月（最長で前月1日〜今日＝約51日）を毎回まるごと取り直す        // 直近この日数は毎回再取得し、最新項目(TT負担クーポン等)で上書き
 const ROLL_THRESHOLD_SEC = 6 * 3600; // 基準日がこれ以上前なら自動ロール（前進）して保存
 const ORDER_TTL_MS = 10 * 60 * 1000;
 const SNAP_PATH = "tts-orders-snapshot.json";
@@ -862,7 +862,11 @@ async function getAllOrders(env, shopCipher) {
     try {
       const keepFrom = now - LOOKBACK_DAYS * 24 * 3600;
       const trimmed = orders.filter((o) => (Number(o.create_time) || 0) >= keepFrom && !archivedMonths.has(jstMonthOf(o.create_time)));
-      await saveSnapshotData({ builtAt: snap.builtAt, cutoffTs: now, orders: trimmed });
+      // 締め前の月の注文がすべて今回の取り直し範囲に入っていれば、スナップショット全体が最新になったので更新日時も進める
+      //（それより古い月は「月次の締め」の確定データが正なので、400日分を取り直す必要はない）
+      const oldest = trimmed.reduce((m, o) => Math.min(m, Number(o.create_time) || Infinity), Infinity);
+      const fullyFresh = oldest >= geLive;
+      await saveSnapshotData({ builtAt: fullyFresh ? Date.now() : snap.builtAt, cutoffTs: now, orders: trimmed });
     } catch (e) { /* ロール失敗は無視（次回再試行） */ }
   }
   const snapInfo = {
