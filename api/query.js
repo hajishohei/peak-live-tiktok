@@ -404,7 +404,7 @@ async function buildAndSaveSnapshot(env, shopCipher) {
 // 以降その月は、APIの値ではなくこの確定データを正として集計する（再読み込みしても数字が変わらない）。
 const ARCHIVE_INDEX = "tts-orders-archive-index.json";
 const ARCHIVE_KEY = (m) => `tts-orders-archive-${m}.json`;
-const CLOSE_AFTER_DAYS = 20; // 返品・返金が出そろうまで待つ日数（例: 10月分は11月20日に締める）
+const CLOSE_AFTER_DAYS = 15; // 翌月15日に確定（TikTokの精算・振込額が確定する日に合わせる。例: 11月分は12月15日に締める）
 let archiveMem = null;
 function jstMonthOf(t) { return new Date(((Number(t) || 0) + 9 * 3600) * 1000).toISOString().slice(0, 7); }
 async function loadArchive() {
@@ -445,7 +445,7 @@ async function closeMonths(allOrders, refundByOrder) {
     if (months[m]) continue;
     const [y, mo] = m.split("-").map(Number);
     const monthEnd = Date.UTC(y, mo, 1) / 1000 - 9 * 3600; // 翌月1日 0時（日本時間）
-    if (now < monthEnd + CLOSE_AFTER_DAYS * 86400) continue;
+    if (now < monthEnd + (CLOSE_AFTER_DAYS - 1) * 86400) continue; // 翌月CLOSE_AFTER_DAYS日の0時以降（その日の23:50の定期処理で締める）
     // 返品された明細IDも一緒に保存（400日を過ぎても明細単位で引けるように）
     const orders = byMonth[m].map((o) => { const ids = returnedLineIds(o); return ids.length ? { ...o, returned_line_ids: ids } : o; });
     const refunds = {};
@@ -527,7 +527,7 @@ const ASK_SYSTEM = `あなたは株式会社HarboRのEC事業「PeaK TOKYO」（
 - データで答えられない質問は、何のデータがあれば答えられるかを書く。
 - 金額は「1,234,567円」の形。前置きや締めの挨拶は書かない。
 - 見出しは「■」、箇条書きは「・」か「1.」を使い、Markdownの記号（**や#）は使わない。全体で800字程度までに収める。
-- データの「months」は月ごとの集計（今月は途中）、「period」と「totals」「topProducts」は画面で選んでいる期間、「monthly」は全期間の月別推移、「cohort」はリピート分析、「forecast」は今月の着地予想、「liveVsOther」は注文の配信IDで判定した配信中の購入（live）と配信IDなし（other）、「offLive」は配信IDなしの購入の時間・購入者・商品の内訳、「channelGmv」はTikTok分析のGMV内訳（live/video=動画の直接分のみ/productCard=商品カード。動画やLIVEで商品をクリックし後で買った間接分は商品カードに含まれる）。`;
+- データの「months」は月ごとの集計（今月は途中）、「period」と「totals」「topProducts」は画面で選んでいる期間、「monthly」は全期間の月別推移、「cohort」はリピート分析、「forecast」は今月の着地予想、「liveVsOther」は注文の配信IDで判定した配信中の購入（live）と配信IDなし（other）、「offLive」は配信IDなしの購入の時間・購入者・商品の内訳、「channelGmv」はTikTok分析のGMV内訳（direct=その場で購入した分のみ、attributed=直接＋間接でセラーセンターの画面と同じ。attributedはLIVE＋動画＋商品カード＝GMV全体で、1注文を最後に商品リンクを押したコンテンツに計上。間接＝コンテンツで商品を押しあとで購入）。`;
 async function askClaude(body) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return { ok: false, error: "Claude APIキーが未設定です（Cloudflare Workers のシークレット ANTHROPIC_API_KEY）" };

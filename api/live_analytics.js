@@ -34,11 +34,25 @@ async function fetchBreakdown(env, shop, since, until) {
   const vb = iv.product_page_view_breakdowns || [];
   const live = amt(pick(gb, "LIVE")), video = amt(pick(gb, "VIDEO")), card = amt(pick(gb, "PRODUCT_CARD"));
   const total = amt(iv.gmv) || (live + video + card);
+  // 新しい分析API(202509)は「直接＋間接」（セラーセンターの画面と同じ、最後に商品リンクを押したコンテンツに計上）を返す。
+  // 202405 は「直接」のみなので、差が間接（コンテンツで商品を押し、あとで買った分）。
+  let attributed = null;
+  try {
+    const k = await callTT({ path: "/analytics/202509/shop/performance", method: "GET", query: { start_date_ge: since, end_date_lt: addDay(until), currency: "LOCAL", granularity: "ALL" }, env, shopCipher: shop.cipher });
+    const sv = k && k.code === 0 && ((((k.data || {}).performance || {}).intervals || [])[0] || {}).sales;
+    if (sv && sv.gmv) {
+      const b = sv.gmv.breakdowns || [];
+      const g = (t) => { const f = b.find((x) => x.type === t); return f ? amt(f.gmv) : 0; };
+      attributed = { total: amt(sv.gmv.overall), live: g("LIVE"), video: g("VIDEO"), productCard: g("PRODUCT_CARD"), refunds: amt(sv.refunds), grossRevenue: sv.gross_revenue ? amt(sv.gross_revenue.overall) : null, latest: (k.data || {}).latest_available_date || null };
+      attributed.indirect = { live: Math.max(0, attributed.live - live), video: Math.max(0, attributed.video - video) };
+    }
+  } catch (e) { /* 202509が使えなくても直接の内訳は返す */ }
   const share = (x) => (total > 0 ? Math.round((x / total) * 1000) / 10 : 0);
   return {
     ok: true,
     period: { since, until },
     gmv: { total, live, video, productCard: card },
+    attributed, // 直接＋間接（LIVE・動画・商品カードの合計＝GMV全体。最後に商品リンクを押したコンテンツに1注文ずつ計上）
     share: { live: share(live), video: share(video), productCard: share(card) },
     orders: num(iv.orders), skuOrders: num(iv.sku_orders), unitsSold: num(iv.units_sold),
     avgOrderValue: amt(iv.avg_order_value),
