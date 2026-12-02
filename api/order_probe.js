@@ -50,7 +50,7 @@ export default async function handler(req, res) {
       // 注文の経路（LIVE・動画・商品カード）が取れるかの確認用：明細の項目名と、個人情報でない値の例
       lineItemKeys: (orders[0] && orders[0].line_items && orders[0].line_items[0]) ? Object.keys(orders[0].line_items[0]) : [],
       sourceLike: orders.slice(0, 10).map((o) => {
-        const pick = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([k, v]) => /source|channel|content|live|video|traffic|creator|affiliate|campaign|scene/i.test(k) && (v == null || typeof v !== "object")));
+        const pick = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([k, v]) => /source|channel|content|live|video|traffic|creator|affiliate|campaign|scene|room/i.test(k) && (v == null || typeof v !== "object")));
         return { order: pick(o), lines: (o.line_items || []).slice(0, 3).map(pick) };
       }),
     });
