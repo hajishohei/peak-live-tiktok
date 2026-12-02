@@ -170,6 +170,10 @@ export default async function handler(req, res) {
 
     if (mode === "breakdown") { res.status(200).json(await fetchBreakdown(env, shop, since, until)); return; }
     // 診断：APIで「直接/間接」の内訳や精算（振込）データが取れるかを確認する。金額の項目名と構造だけ返す（個人情報なし）
+    if (mode === "perf509") {
+      const j = await callTT({ path: "/analytics/202509/shop/performance", method: "GET", query: { start_date_ge: since, end_date_lt: addDay(until), currency: "LOCAL", granularity: "ALL" }, env, shopCipher: shop.cipher });
+      res.status(200).json({ ok: j && j.code === 0, code: j && j.code, message: j && j.message, data: j && j.data }); return;
+    }
     if (mode === "probe") {
       const shape = (v, d = 0) => { if (v == null || d > 3) return typeof v; if (Array.isArray(v)) return v.length ? [shape(v[0], d + 1)] : []; if (typeof v === "object") { const o = {}; for (const k of Object.keys(v).slice(0, 40)) o[k] = shape(v[k], d + 1); return o; } return typeof v === "number" ? "num" : (String(v).length > 30 ? "str" : v); };
       const ge = Math.floor(Date.parse(since + "T00:00:00+09:00") / 1000), lt = Math.floor(Date.parse(addDay(until) + "T00:00:00+09:00") / 1000);
