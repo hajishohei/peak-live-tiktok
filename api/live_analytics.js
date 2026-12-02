@@ -169,6 +169,34 @@ export default async function handler(req, res) {
     const shop = await getShop(env);
 
     if (mode === "breakdown") { res.status(200).json(await fetchBreakdown(env, shop, since, until)); return; }
+    // 診断：APIで「直接/間接」の内訳や精算（振込）データが取れるかを確認する。金額の項目名と構造だけ返す（個人情報なし）
+    if (mode === "probe") {
+      const shape = (v, d = 0) => { if (v == null || d > 3) return typeof v; if (Array.isArray(v)) return v.length ? [shape(v[0], d + 1)] : []; if (typeof v === "object") { const o = {}; for (const k of Object.keys(v).slice(0, 40)) o[k] = shape(v[k], d + 1); return o; } return typeof v === "number" ? "num" : (String(v).length > 30 ? "str" : v); };
+      const ge = Math.floor(Date.parse(since + "T00:00:00+09:00") / 1000), lt = Math.floor(Date.parse(addDay(until) + "T00:00:00+09:00") / 1000);
+      const tries = [
+        ["shop_perf_202405", "/analytics/202405/shop/performance", "GET", { start_date_ge: since, end_date_lt: addDay(until), currency: "LOCAL" }],
+        ["shop_perf_202509", "/analytics/202509/shop/performance", "GET", { start_date_ge: since, end_date_lt: addDay(until), currency: "LOCAL" }],
+        ["shop_perf_202512", "/analytics/202512/shop/performance", "GET", { start_date_ge: since, end_date_lt: addDay(until), currency: "LOCAL" }],
+        ["shop_perf_202603", "/analytics/202603/shop/performance", "GET", { start_date_ge: since, end_date_lt: addDay(until), currency: "LOCAL" }],
+        ["shop_perf_202606", "/analytics/202606/shop/performance", "GET", { start_date_ge: since, end_date_lt: addDay(until), currency: "LOCAL" }],
+        ["videos_202409", "/analytics/202409/shop_videos/performance", "GET", { start_date_ge: since, end_date_lt: addDay(until), page_size: "1", currency: "LOCAL" }],
+        ["videos_202604", "/analytics/202604/shop_videos/performance", "GET", { start_date_ge: since, end_date_lt: addDay(until), page_size: "1", currency: "LOCAL" }],
+        ["finance_statements", "/finance/202309/statements", "GET", { statement_time_ge: String(ge), statement_time_lt: String(lt), page_size: "5", sort_field: "statement_time" }],
+        ["finance_payments", "/finance/202309/payments", "GET", { create_time_ge: String(ge), create_time_lt: String(lt), page_size: "5", sort_field: "create_time" }],
+      ];
+      const out = {};
+      for (const [name, path, method, query] of tries) {
+        try { const j = await callTT({ path, method, query, env, shopCipher: shop.cipher }); out[name] = { code: j && j.code, message: j && j.message, data: j && j.code === 0 ? shape(j.data) : undefined }; }
+        catch (e) { out[name] = { error: String((e && e.message) || e).slice(0, 200) }; }
+      }
+      // 精算の明細（注文単位）：最初の精算IDで1件だけ形を見る
+      try {
+        const st = await callTT({ path: "/finance/202309/statements", method: "GET", query: { statement_time_ge: String(ge), statement_time_lt: String(lt), page_size: "1", sort_field: "statement_time" }, env, shopCipher: shop.cipher });
+        const sid = st && st.code === 0 && ((st.data || {}).statements || [])[0] && st.data.statements[0].id;
+        if (sid) { const t = await callTT({ path: `/finance/202501/statements/${sid}/statement_transactions`, method: "GET", query: { page_size: "2", sort_field: "order_create_time" }, env, shopCipher: shop.cipher }); out.finance_txn_202501 = { code: t && t.code, message: t && t.message, data: t && t.code === 0 ? shape(t.data) : undefined }; }
+      } catch (e) { out.finance_txn_202501 = { error: String(e).slice(0, 200) }; }
+      res.status(200).json({ ok: true, since, until, out }); return;
+    }
     if (mode === "videos") { res.status(200).json(await fetchVideos(env, shop, since, until)); return; }
     if (mode === "live") {
       const liveId = String(q.live_id || "").trim();
