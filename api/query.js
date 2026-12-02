@@ -20,7 +20,7 @@ const API_BASE = "https://open-api.tiktokglobalshop.com";
 // ===== 原価（在庫管理シートの基準仕入単価） =====
 // 優先: ①シートのSKU（sku_id）②シートの商品（product_id）③シートの商品名 ④推定（上代×係数）
 const ASSUME_RATE = 0.5;
-export { applyCosts, applyTTInventory, callTT, isExpiredAuth, buildAndSaveSnapshot, snapshotNeedsRebuild, getShop, getAllProducts, saveLiveDaily, loadLiveDaily, saveLiveDailyBulk, loadShippingMonthly, saveShippingMonthly, deleteShippingMonthly, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache };
+export { loadHealth, applyCosts, applyTTInventory, callTT, isExpiredAuth, buildAndSaveSnapshot, snapshotNeedsRebuild, getShop, getAllProducts, saveLiveDaily, loadLiveDaily, saveLiveDailyBulk, loadShippingMonthly, saveShippingMonthly, deleteShippingMonthly, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache };
 // 商品グループ（product_id → 無ければ商品名）でシートを引く
 function sheetGroup(sheet, productId, name) {
   return (productId && sheet.byProduct.get(String(productId))) || sheet.byName.get(sheetNorm(name)) || null;
@@ -82,7 +82,7 @@ function loadTokenStateFromBlob(force) {
       const res = await get(TOKEN_BLOB_PATH, { access: "private" });
       if (!res || res.statusCode !== 200 || !res.stream) return;
       const j = JSON.parse(await new Response(res.stream).text());
-      if (j && j.access && j.refresh && (!tokenState || (Number(j.exp) || 0) >= (tokenState.exp || 0))) tokenState = { access: j.access, exp: Number(j.exp) || 0, refresh: j.refresh };
+      if (j && j.access && j.refresh && (!tokenState || (Number(j.exp) || 0) >= (tokenState.exp || 0))) tokenState = { access: j.access, exp: Number(j.exp) || 0, refresh: j.refresh, refreshExp: Number(j.refreshExp) || null };
     } catch (e) { /* 未作成は無視 */ }
   })();
   return tokenLoadPromise;
@@ -91,7 +91,7 @@ async function saveTokenStateToBlob() {
   if (!blobConfigured() || !tokenState) return;
   try {
     const { put } = await import("../lib/blob.js");
-    await put(TOKEN_BLOB_PATH, JSON.stringify({ access: tokenState.access, exp: tokenState.exp, refresh: tokenState.refresh, savedAt: Date.now() }), { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+    await put(TOKEN_BLOB_PATH, JSON.stringify({ access: tokenState.access, exp: tokenState.exp, refresh: tokenState.refresh, refreshExp: tokenState.refreshExp || null, savedAt: Date.now() }), { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
   } catch (e) { /* 保存失敗は無視（次回再試行） */ }
 }
 function isExpiredAuth(j) {
@@ -115,7 +115,10 @@ async function doRefreshAccessToken(env) {
   const d = j.data || {};
   if (!d.access_token) throw new Error("アクセストークンの自動更新に失敗: " + (j.message || ("HTTP " + r.status)) + "（refresh_token が失効している可能性。/api/auth で再認可してください）");
   const ttl = Number(d.access_token_expire_in || 0);
-  tokenState = { access: d.access_token, exp: Date.now() + Math.max(60, ttl - 120) * 1000, refresh: d.refresh_token || refreshTok };
+  // refresh_token の期限（TikTokは秒のUNIX時刻で返す。万一「残り秒数」ならそれとして扱う）
+  const rexp = Number(d.refresh_token_expire_in || 0);
+  const refreshExp = rexp > 1e9 ? rexp * 1000 : rexp > 0 ? Date.now() + rexp * 1000 : (tokenState && tokenState.refreshExp) || null;
+  tokenState = { access: d.access_token, exp: Date.now() + Math.max(60, ttl - 120) * 1000, refresh: d.refresh_token || refreshTok, refreshExp };
   await saveTokenStateToBlob(); // 回転した新しいrefresh_tokenを永続化
   return tokenState.access;
 }
@@ -518,7 +521,7 @@ function offLiveAnalysis(valid, ge, lt, refunds, rankByOrder) {
 // 無料プランは1回の処理で外部呼び出し50回までなので、1回あたり FIN_BUDGET 回までにして続きは次回へ。
 // 精算明細の revenue_amount（割引前−セラー割引＝TikTok負担の割引を含む）は、このツールの売上の定義と同じ基準。
 const FIN_PATH = "tts-finance.json";
-const FIN_BUDGET = 35;
+const FIN_BUDGET = 30;
 const FIN_START = "2026-11-01"; // ここから取り込む（11月分をさかのぼって照合するため）
 async function loadFinance() {
   const empty = { statements: {}, txns: {}, payments: {}, lastSync: null };
@@ -602,6 +605,107 @@ function paymentsByMonth(f) {
   const m = {};
   for (const p of Object.values(f.payments)) { if (!p.paid) continue; const k = jstMonthOf(p.paid); m[k] = (m[k] || 0) + p.amount; }
   return m;
+}
+
+// ===== 自動点検（毎晩の定期処理の最後に実行） =====
+// 各データが止まっていないか・数字が合っているかを確認し、直せるものはその場で直す。結果はKVに保存し、画面と /api/health に出す。
+const HEALTH_PATH = "tts-health.json";
+async function loadHealth() { try { const { get } = await import("../lib/blob.js"); const r = await get(HEALTH_PATH); if (!r || !r.stream) return null; return JSON.parse(await new Response(r.stream).text()); } catch (e) { return null; } }
+async function runHealthCheck(env, shop, allOrders) {
+  const checks = [];
+  const add = (key, label, status, msg, extra) => checks.push({ key, label, status, msg, ...(extra || {}) });
+  const nowS = Date.now() / 1000;
+  const days = (ms) => (Date.now() - ms) / 86400000;
+  // 1) TikTokの認証
+  try {
+    await loadTokenStateFromBlob(true);
+    const rx = tokenState && tokenState.refreshExp ? (tokenState.refreshExp - Date.now()) / 86400000 : null;
+    if (!tokenState || !tokenState.access) add("token", "TikTok連携", "ng", "認証情報が読めません。再連携が必要です（/api/auth）");
+    else if (rx != null && rx < 14) add("token", "TikTok連携", rx < 3 ? "ng" : "warn", `TikTok連携の期限まであと${Math.max(0, Math.floor(rx))}日。期限が切れる前に、セラーセンターで再連携（/api/auth）が必要です`, { action: "人の作業：再連携" });
+    else add("token", "TikTok連携", "ok", rx != null ? `正常（連携の期限まで${Math.floor(rx)}日）` : "正常（自動更新）");
+  } catch (e) { add("token", "TikTok連携", "ng", String(e).slice(0, 120)); }
+  // 2) 注文の取得
+  const newest = allOrders.reduce((m, o) => Math.max(m, Number(o.create_time) || 0), 0);
+  const ageH = newest ? (nowS - newest) / 3600 : null;
+  if (!allOrders.length) add("orders", "注文データ", "ng", "注文を1件も取得できていません");
+  else if (ageH > 72) add("orders", "注文データ", "warn", `最新の注文が${Math.floor(ageH / 24)}日前です（販売が止まっているか、取得が止まっている可能性）`);
+  else add("orders", "注文データ", "ok", `正常（${allOrders.length.toLocaleString()}件・最新の注文は${Math.floor(ageH)}時間前）`);
+  // 3) 返品・返金
+  let rf = { byOrder: {} };
+  try { rf = await getRefundsByOrder(env, shop.cipher); add("refunds", "返品・返金データ", rf.error ? "ng" : "ok", rf.error ? "取得に失敗：" + String(rf.error).slice(0, 100) : `正常（返金完了${rf.completed}件）`); }
+  catch (e) { add("refunds", "返品・返金データ", "ng", String(e).slice(0, 100)); }
+  // 4) 履歴スナップショット
+  const si = lastSnapInfo || {};
+  if (si.builtAt && days(si.builtAt) <= 3 && !si.schemaStale) add("snapshot", "履歴スナップショット", "ok", `正常（${Math.floor(days(si.builtAt))}日前に更新）`);
+  else add("snapshot", "履歴スナップショット", "warn", `最終更新が${si.builtAt ? Math.floor(days(si.builtAt)) + "日前" : "不明"}${si.schemaStale ? "・データ形式が古い" : ""}（次回の自動処理で更新）`);
+  // 5) 月次の締め（確定日を過ぎた月が締まっているか。締まっていなければその場で締める）
+  try {
+    let arch = await loadArchive();
+    const months = [...new Set(allOrders.map((o) => jstMonthOf(o.create_time)))].sort();
+    const due = (m) => { const [y, mo] = m.split("-").map(Number); return nowS >= Date.UTC(y, mo, 1) / 1000 - 9 * 3600 + (CLOSE_AFTER_DAYS - 1) * 86400; };
+    let missing = months.slice(1).filter((m) => due(m) && !arch.months[m]);
+    let fixed = false;
+    if (missing.length && !rf.error) { await closeMonths(allOrders, rf.byOrder); archiveMem = null; arch = await loadArchive(); missing = missing.filter((m) => !arch.months[m]); fixed = true; }
+    add("close", "月次の締め", missing.length ? "ng" : "ok", missing.length ? `締められていない月：${missing.join("、")}` : `正常（締め済み${Object.keys(arch.months).length}か月）${fixed ? "・自動で締め直しました" : ""}`, fixed ? { fixed: true } : null);
+  } catch (e) { add("close", "月次の締め", "ng", String(e).slice(0, 100)); }
+  // 6) 売上の計算の整合（明細の合計＝売上）
+  try {
+    const cur = jstMonthOf(nowS);
+    const prev = new Date(Date.UTC(Number(cur.slice(0, 4)), Number(cur.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
+    const bad = [cur, prev].map((m) => ({ m, r: salesLines(allOrders, rf, m) })).filter((x) => Math.abs(x.r.diff) > 1);
+    add("consistency", "売上の計算", bad.length ? "warn" : "ok", bad.length ? bad.map((x) => `${x.m}：明細と売上に${x.r.diff}円の差`).join("／") : "正常（明細の合計と売上が一致）");
+  } catch (e) { add("consistency", "売上の計算", "warn", String(e).slice(0, 100)); }
+  // 7) 精算（振込）とのすり合わせ
+  try {
+    const f = await loadFinance();
+    if (!f.lastSync || days(f.lastSync) > 2) add("finance", "精算データ", "warn", `最終取り込み：${f.lastSync ? Math.floor(days(f.lastSync)) + "日前" : "未実行"}`);
+    else {
+      const cur = jstMonthOf(nowS);
+      const prev = new Date(Date.UTC(Number(cur.slice(0, 4)), Number(cur.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
+      const r = reconcileMonth(allOrders, rf.byOrder || {}, f, prev);
+      const pend = Object.values(f.statements).filter((s) => !s.done).length;
+      const st = (f.lastErrors || []).length ? "warn" : "ok";
+      add("finance", "精算データ", st, `${prev}：精算済み${r.matchedOrders}件が一致、差あり${r.mismatchCount}件、未精算${r.unsettledOrders}件${pend ? `（取り込み待ちの精算${pend}件）` : ""}${(f.lastErrors || []).length ? "・エラー：" + f.lastErrors[0].slice(0, 80) : ""}`);
+    }
+  } catch (e) { add("finance", "精算データ", "warn", String(e).slice(0, 100)); }
+  // 8) LIVE配信データの収集（Macの毎朝の収集スクリプト）
+  try {
+    const sess = await loadLiveSessions();
+    const lastSess = Object.values(sess || {}).map((s) => s.date || "").sort().pop() || "";
+    const lastRoom = allOrders.filter((o) => (o.line_items || []).some((li) => li.room_id)).reduce((m, o) => Math.max(m, Number(o.create_time) || 0), 0);
+    const lastRoomDate = lastRoom ? new Date((lastRoom + 9 * 3600) * 1000).toISOString().slice(0, 10) : "";
+    const lag = lastSess && lastRoomDate ? (Date.parse(lastRoomDate) - Date.parse(lastSess)) / 86400000 : null;
+    if (!lastSess) add("live", "LIVE配信データの収集", "warn", "配信データがありません（Macの収集スクリプトが止まっている可能性）", { action: "Macを起動" });
+    else if (lag != null && lag > 3) add("live", "LIVE配信データの収集", "warn", `最新の配信データが${lastSess}で止まっています（注文上は${lastRoomDate}にも配信あり）。Macの収集スクリプト（毎朝9時）が動いていない可能性`, { action: "Macを起動" });
+    else add("live", "LIVE配信データの収集", "ok", `正常（最新の配信データ：${lastSess}）`);
+  } catch (e) { add("live", "LIVE配信データの収集", "warn", String(e).slice(0, 100)); }
+  // 9) 原価（在庫管理シートからの自動送信）
+  try {
+    const { get } = await import("../lib/blob.js");
+    const r = await get("sheet-inventory.json");
+    let rec = null; if (r && r.stream) { try { rec = JSON.parse(await new Response(r.stream).text()); } catch (e) {} }
+    const at = rec && (rec.receivedAt || rec.updatedAt);
+    if (!at) add("cost", "原価（在庫管理シート）", "warn", "シートからの受信記録がありません");
+    else if (days(Date.parse(at)) > 2) add("cost", "原価（在庫管理シート）", "warn", `最終受信が${Math.floor(days(Date.parse(at)))}日前（シートの自動送信が止まっている可能性）`);
+    else add("cost", "原価（在庫管理シート）", "ok", "正常（1時間ごとに受信）");
+  } catch (e) { add("cost", "原価（在庫管理シート）", "warn", String(e).slice(0, 100)); }
+  // 10) 送料（月1回の手入力）
+  try {
+    const ship = await loadShippingMonthly();
+    const cur = jstMonthOf(nowS);
+    const prev = new Date(Date.UTC(Number(cur.slice(0, 4)), Number(cur.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
+    const has = ship && Object.keys(ship).some((k) => k.startsWith(prev));
+    add("shipping", "送料（請求書の月次入力）", has ? "ok" : "warn", has ? `${prev}分は入力済み` : `${prev}分の送料が未入力です（エンコントロの請求書から入力すると粗利が正確になります）`, has ? null : { action: "人の作業：送料入力" });
+  } catch (e) { add("shipping", "送料（請求書の月次入力）", "warn", String(e).slice(0, 100)); }
+  const rank = { ok: 0, warn: 1, ng: 2 };
+  const overall = checks.reduce((m, c) => (rank[c.status] > rank[m] ? c.status : m), "ok");
+  const reminders = [
+    { key: "slack", text: "毎週の速報値をSlackへ自動送信する設定（保留中）。始めるときは「速報Slack OK」とClaudeに伝える" },
+    { key: "tokutoku", text: "トクトク日程の週次チェック（Coworkの「Scheduled」に登録が必要）。日程が変わったら「トクトクの日程を更新して」とClaudeに伝える" },
+  ];
+  const h = { at: Date.now(), overall, checks, reminders };
+  try { const { put } = await import("../lib/blob.js"); await put(HEALTH_PATH, JSON.stringify(h)); } catch (e) {}
+  return h;
 }
 
 // ===== AIに聞く（Claude API） =====
@@ -1648,7 +1752,11 @@ export default async function handler(req, res) {
     // 軽量モード（ドリル/売れ筋の期間内訳など）: 返金API・商品在庫取得・仕入台帳・原価計算を省いて高速返却。
     const light = !!(body && (body.light || body.mode === "drill"));
     const R = resolveRange(body && body.since, body && body.until);
+    // 精算の取り込みは注文を読まずに先に行う（外部呼び出しの回数を節約）
+    if (mode === "finance_sync") { res.status(200).json(await syncFinance(env, shop.cipher, Math.min(40, Number(body && body.budget) || FIN_BUDGET))); return; }
+    if (mode === "health") { res.status(200).json((await loadHealth()) || { ok: false, error: "まだ点検していません" }); return; }
     const allOrders = await getAllOrders(env, shop.cipher);
+    if (mode === "health_check") { res.status(200).json(await runHealthCheck(env, shop, allOrders)); return; }
     // 今月の売上着地予想（MICALLE商品と通常商品を分けて計算）と、その設定（トクトク日程・MICALLE月）の保存
     if (mode === "forecast" || mode === "forecast_config" || mode === "forecast_snapshot" || mode === "forecast_review") {
       const FC_PATH = "tts-forecast-config.json";
@@ -1749,7 +1857,6 @@ export default async function handler(req, res) {
       return;
     }
     // 精算（TikTokからの振込）の取り込みと、月ごとのすり合わせ
-    if (mode === "finance_sync") { res.status(200).json(await syncFinance(env, shop.cipher, Math.min(45, Number(body && body.budget) || FIN_BUDGET))); return; }
     if (mode === "finance") {
       const rf = await getRefundsByOrder(env, shop.cipher);
       const f = await loadFinance();

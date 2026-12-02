@@ -243,7 +243,7 @@ th { top:var(--stickyTop,0px); }
 </aside>
 <div class="wrap">
   <div class="topbar">
-  <header><h1 id="pageTitle">概要・打ち手</h1><span class="sub" id="storeSub">TikTok Shop連携 · ライブ（URL）</span></header>
+  <header><h1 id="pageTitle">概要・打ち手</h1><span class="sub" id="storeSub">TikTok Shop連携 · ライブ（URL）</span><a href="#overview" id="hcBadge" onclick="setTimeout(()=>document.getElementById('hcCard').scrollIntoView({behavior:'smooth'}),50)" style="margin-left:10px;font-size:12px;text-decoration:none;padding:3px 9px;border-radius:12px;background:#eee;color:#555">点検中…</a></header>
   <div class="controls">
     <label for="period" class="sub">集計期間:</label>
     <select id="period">
@@ -322,6 +322,14 @@ th { top:var(--stickyTop,0px); }
       </div>
       <div id="slBody" class="muted" style="font-size:13px;margin-top:8px">月を選んで「集計する」を押してください。</div>
       <p class="note" style="margin:6px 0 0;font-size:11.5px">売上管理シート「R8 随時売上」のA〜L列（返品／日付／購入者／ブランド／商品名／サイズ／色／注文数／金額(税込)／TikTok負担／仕入れ価格／値引き）と同じ並びです。金額(税込)＋TikTok負担の合計が、このツールの売上と一致します。キャンセル・未払いの注文と返品された商品は入りません。</p>
+    </div>
+    <div class="card" id="finCard" style="padding:14px 18px">
+      <h2>🏦 TikTokの精算（振込）とのすり合わせ</h2>
+      <div id="finBody" class="muted" style="font-size:13px">読み込み中…</div>
+    </div>
+    <div class="card" id="hcCard" style="padding:14px 18px">
+      <h2>🩺 システムの状態（毎晩23:50に自動点検）</h2>
+      <div id="hcBody" class="muted" style="font-size:13px">読み込み中…</div>
     </div>
     <div class="kpis" id="kpis2" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi"><div class="label">返品・返金済み</div><div class="val" id="kpiRefund" style="color:#cc3b30">—</div><div class="delta" id="kpiRefundD">売上から差引済</div></div>
@@ -3319,8 +3327,37 @@ async function askSend(){
 }
 function askReset(){ ASK_HIST=[]; const l=document.getElementById("askLog"); l.innerHTML=""; document.getElementById("askNote").textContent=""; askSugRender(); }
 document.getElementById("askInput")&&document.getElementById("askInput").addEventListener("keydown",e=>{ if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){ e.preventDefault(); askSend(); } });
+/* ===== 自動点検の結果（/api/query mode:health） ===== */
+async function hcLoad(){
+  const el=document.getElementById("hcBody"), bd=document.getElementById("hcBadge"); if(!el) return;
+  let h=null; try{ h=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"health"})}).then(x=>x.json()); }catch(e){}
+  if(!h||!h.checks){ el.textContent="まだ自動点検の結果がありません（毎晩23:50に実行）"; if(bd){bd.textContent="点検結果なし";} return; }
+  const stale=Date.now()-h.at>36*3600e3; const ov=stale?"ng":h.overall;
+  const col={ok:["#e7f4ea","#2f6f4f","正常"],warn:["#fff4e0","#a15c00","要確認"],ng:["#fdecea","#b3261e","異常"]};
+  if(bd){ const c=col[ov]; bd.style.background=c[0]; bd.style.color=c[1]; bd.textContent=(ov==="ok"?"● システム正常":ov==="warn"?"● 要確認あり":"● 異常あり"); }
+  const ic={ok:"✅",warn:"⚠️",ng:"🛑"};
+  el.className="";
+  el.innerHTML=`${stale?`<p style="color:#b3261e;font-weight:700;margin:0 0 6px">🛑 自動点検が36時間以上動いていません（毎晩の自動処理が止まっている可能性）</p>`:""}
+  <table style="width:100%"><tbody>${h.checks.map(c=>`<tr><td style="white-space:nowrap;text-align:left">${ic[c.status]} <b>${esc(c.label)}</b></td><td style="white-space:normal;text-align:left">${esc(c.msg)}${c.action?` <span style="color:#a15c00;font-weight:700">［${esc(c.action)}］</span>`:""}</td></tr>`).join("")}</tbody></table>
+  <p class="muted" style="font-size:11.5px;margin:6px 0 0">最終点検：${esc(new Date(h.at).toLocaleString("ja-JP"))}。止まっていた処理（月次の締めなど）は点検のときに自動でやり直します。［人の作業］と付いたものだけ対応が必要です。</p>
+  ${(h.reminders||[]).length?`<div style="margin-top:8px;padding:8px 10px;background:#f6f5f1;border-radius:8px;font-size:12.5px"><b>保留中・リマインド</b><ul style="margin:4px 0 0 18px;padding:0">${h.reminders.map(r=>`<li>${esc(r.text)}</li>`).join("")}</ul></div>`:""}`;
+}
+/* ===== 精算（振込）とのすり合わせ（/api/query mode:finance） ===== */
+async function finLoad(){
+  const el=document.getElementById("finBody"); if(!el) return;
+  let j=null; for(let i=0;i<3&&!(j&&j.ok);i++){ try{ j=await fetch("/api/query",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"finance"})}).then(x=>x.json()); }catch(e){} if(!(j&&j.ok)) await new Promise(z=>setTimeout(z,4000)); }
+  if(!(j&&j.ok)){ el.textContent="精算データを取得できませんでした"; return; }
+  const rows=j.months.map(m=>`<tr><td><b>${esc(m.month)}</b></td><td>${yen(m.toolSales)}</td><td>${yen(m.settledRevenue)}</td><td>${m.matchedOrders.toLocaleString()}件</td><td>${m.mismatchCount?`<b style="color:#a15c00">${m.mismatchCount}件</b>`:"0件"}</td><td>${m.unsettledOrders.toLocaleString()}件（${yen(m.unsettledAmount)}）</td><td>${yen(m.fees)}</td><td>${yen(m.shipping+m.adjustments)}</td><td><b>${yen(m.settlement)}</b></td><td>${yen(m.paidInMonth)}</td></tr>`).join("");
+  const mm=j.months.flatMap(m=>m.mismatches.map(x=>({...x,month:m.month}))).slice(0,10);
+  el.className="";
+  el.innerHTML=`<div style="overflow:auto"><table><thead><tr><th>注文の月</th><th>ツールの売上</th><th>精算済みの売上</th><th>一致</th><th>差あり</th><th>まだ精算されていない</th><th>TikTok手数料</th><th>送料・調整</th><th>振込額（精算済み分）</th><th>その月に振り込まれた額</th></tr></thead><tbody>${rows}</tbody></table></div>
+  ${mm.length?`<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12.5px">差がある注文（${mm.length}件まで表示）</summary><table><thead><tr><th>月</th><th>注文ID</th><th>ツール</th><th>精算</th><th>差</th></tr></thead><tbody>${mm.map(x=>`<tr><td>${x.month}</td><td>${esc(x.orderId)}</td><td>${yen(x.tool)}</td><td>${yen(x.settled)}</td><td>${yen(x.diff)}</td></tr>`).join("")}</tbody></table></details>`:""}
+  <p class="note" style="margin:6px 0 0;font-size:11.5px">TikTokの精算明細（注文ごと）を毎晩自動で取り込み、注文単位でツールの売上と照合しています。精算の「売上」はツールの売上と同じ定義（TikTok負担の割引を含む）なので、精算が終わった注文は1円単位で一致します。差の多くは、返品の返金がまだ精算されていないなど時間差によるもので、精算が進むと自動で消えます。最終取り込み：${j.lastSync?esc(new Date(j.lastSync).toLocaleString("ja-JP")):"—"}</p>`;
+}
 loadAll();
 fcLoad();
+hcLoad();
+finLoad();
 cohLoad();
 askSugRender();
 lvBoot();   // LIVE分析は待たずに並行で読み込む（タブを開いたときには揃っている状態にする）

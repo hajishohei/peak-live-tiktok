@@ -11,5 +11,7 @@
   "kv_namespaces": [{ "binding": "DATA", "id": "de948672c13e4b4e8a1b1a435f667e79" }],
   // 在庫履歴の日次記録（14:50 UTC = 23:50 JST）。src/worker.js の scheduled
   "triggers": { "crons": ["50 14 * * *"] },
+  // 毎晩の自動処理を1つずつ別の呼び出しで動かすための、自分自身へのサービスバインディング
+  "services": [{ "binding": "SELF", "service": "peak-live-tiktok" }],
   "observability": { "enabled": true }
 }

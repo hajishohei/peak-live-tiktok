@@ -96,6 +96,13 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.slice(1);
     if (path === "_import" || path.startsWith("_import/")) return importBlob(request, env, decodeURIComponent(path.slice("_import/".length)));
+    // 外部の見張り（Coworkの定期タスク等）用：状態だけを返す（数字や個人情報は返さない）。認証なし
+    if (path === "api/status") {
+      let h = null; try { h = await env.DATA.get("tts-health.json", { type: "json" }); } catch (e) {}
+      const stale = !h || Date.now() - (h.at || 0) > 36 * 3600 * 1000;
+      const body = h ? { status: stale ? "ng" : h.overall, checkedAt: new Date(h.at).toISOString(), stale, problems: (h.checks || []).filter((c) => c.status !== "ok").map((c) => ({ item: c.label, status: c.status })) } : { status: "ng", stale: true, problems: [{ item: "自動点検", status: "ng" }] };
+      return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+    }
     const isPublic = PUBLIC_PREFIXES.some((p) => path.startsWith(p));
     // 公開パスでも Basic 認証が通っていれば「ダッシュボード利用者」として扱う（live_* は合言葉なしで可）
     const dashAuthed = !basicAuth(request, env);
@@ -108,21 +115,26 @@ export default {
     }
     return env.ASSETS.fetch(request);
   },
-  // 毎日 23:50 JST にその日のTTS在庫を記録（旧「Peak stock history daily」タスクの置き換え。PC不要）
+  // 毎晩 23:50 JST の自動処理。1つの処理ごとに別の呼び出し（自分自身へのサービスバインディング SELF）で動かす。
+  // 無料プランは1回の呼び出しで外部通信50回までなので、まとめて動かすと上限を超えるため。
+  // 順番: 在庫記録 → 月次の締め（注文読込で履歴スナップショットも自動ロール）→ 着地予想の記録 → 精算の取り込み → 自動点検
   async scheduled(event, env, ctx) {
-    const res = await vercelAdapter(HANDLERS.stock_snapshot, new Request("https://cron.local/api/stock_snapshot"));
-    console.log("stock_snapshot", await res.text());
-    // 履歴スナップショットは、下の「月次の締め」で注文を読み込むときに自動ロール（前進・保存）される。
-    // 締め済みの月は確定データ、締め前の月は毎回まるごと取り直すので、400日分の作り直しは不要。
-    // 月次の締め：月末から20日を過ぎた月の注文・返金を確定データとして保存（400日を過ぎても残す）
-    try {
-      const r2 = await vercelAdapter(HANDLERS.query, new Request("https://cron.local/api/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "close_months" }) }));
-      console.log("close_months", (await r2.text()).slice(0, 300));
-    } catch (e) { console.log("close_months failed", String(e)); }
-    // その日の売上着地予想を記録（月末の予実振り返り用。画面を開かない日でも残す）
-    try {
-      const r3 = await vercelAdapter(HANDLERS.query, new Request("https://cron.local/api/query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "forecast_snapshot" }) }));
-      console.log("forecast_snapshot", (await r3.text()).slice(0, 200));
-    } catch (e) { console.log("forecast_snapshot failed", String(e)); }
+    const auth = "Basic " + btoa(`${env.DASH_USER || ""}:${env.DASH_PASS || ""}`);
+    const jobs = [
+      ["stock_snapshot", "GET", "/api/stock_snapshot", null],
+      ["close_months", "POST", "/api/query", { mode: "close_months" }],
+      ["forecast_snapshot", "POST", "/api/query", { mode: "forecast_snapshot" }],
+      ["finance_sync", "POST", "/api/query", { mode: "finance_sync" }],
+      ["health_check", "POST", "/api/query", { mode: "health_check" }],
+    ];
+    for (const [name, method, path, body] of jobs) {
+      const init = { method, headers: { Authorization: auth, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined };
+      try {
+        let r;
+        if (env.SELF) r = await env.SELF.fetch(new Request("https://self.internal" + path, init));
+        else r = await vercelAdapter(HANDLERS[path.split("/").pop()], new Request("https://cron.local" + path, init));
+        console.log(name, r.status, (await r.text()).slice(0, 300));
+      } catch (e) { console.log(name, "failed", String(e)); }
+    }
   },
 };
