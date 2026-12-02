@@ -20,7 +20,7 @@ const API_BASE = "https://open-api.tiktokglobalshop.com";
 // ===== 原価（在庫管理シートの基準仕入単価） =====
 // 優先: ①シートのSKU（sku_id）②シートの商品（product_id）③シートの商品名 ④推定（上代×係数）
 const ASSUME_RATE = 0.5;
-export { loadHealth, applyCosts, applyTTInventory, callTT, isExpiredAuth, buildAndSaveSnapshot, snapshotNeedsRebuild, getShop, getAllProducts, saveLiveDaily, loadLiveDaily, saveLiveDailyBulk, loadShippingMonthly, saveShippingMonthly, deleteShippingMonthly, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache };
+export { loadHealth, getAllOrders, applyCosts, applyTTInventory, callTT, isExpiredAuth, buildAndSaveSnapshot, snapshotNeedsRebuild, getShop, getAllProducts, saveLiveDaily, loadLiveDaily, saveLiveDailyBulk, loadShippingMonthly, saveShippingMonthly, deleteShippingMonthly, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache };
 // 商品グループ（product_id → 無ければ商品名）でシートを引く
 function sheetGroup(sheet, productId, name) {
   return (productId && sheet.byProduct.get(String(productId))) || sheet.byName.get(sheetNorm(name)) || null;
@@ -668,17 +668,16 @@ async function runHealthCheck(env, shop, allOrders) {
       add("finance", "精算データ", st, `${prev}：精算済み${r.matchedOrders}件が一致、差あり${r.mismatchCount}件、未精算${r.unsettledOrders}件${pend ? `（取り込み待ちの精算${pend}件）` : ""}${(f.lastErrors || []).length ? "・エラー：" + f.lastErrors[0].slice(0, 80) : ""}`);
     }
   } catch (e) { add("finance", "精算データ", "warn", String(e).slice(0, 100)); }
-  // 8) LIVE配信データの収集（Macの毎朝の収集スクリプト）
+  // 8) LIVE配信データ（注文の配信IDから毎晩サーバーで自動収集。ピン留め商品の時間帯だけはMacの収集スクリプト）
   try {
     const sess = await loadLiveSessions();
-    const lastSess = Object.values(sess || {}).map((s) => s.date || "").sort().pop() || "";
-    const lastRoom = allOrders.filter((o) => (o.line_items || []).some((li) => li.room_id)).reduce((m, o) => Math.max(m, Number(o.create_time) || 0), 0);
-    const lastRoomDate = lastRoom ? new Date((lastRoom + 9 * 3600) * 1000).toISOString().slice(0, 10) : "";
-    const lag = lastSess && lastRoomDate ? (Date.parse(lastRoomDate) - Date.parse(lastSess)) / 86400000 : null;
-    if (!lastSess) add("live", "LIVE配信データの収集", "warn", "配信データがありません（Macの収集スクリプトが止まっている可能性）", { action: "Macを起動" });
-    else if (lag != null && lag > 3) add("live", "LIVE配信データの収集", "warn", `最新の配信データが${lastSess}で止まっています（注文上は${lastRoomDate}にも配信あり）。Macの収集スクリプト（毎朝9時）が動いていない可能性`, { action: "Macを起動" });
-    else add("live", "LIVE配信データの収集", "ok", `正常（最新の配信データ：${lastSess}）`);
-  } catch (e) { add("live", "LIVE配信データの収集", "warn", String(e).slice(0, 100)); }
+    const since = nowS - 14 * 86400;
+    const rooms = new Set(); for (const o of allOrders) { if ((Number(o.create_time) || 0) < since) continue; for (const li of o.line_items || []) if (li.room_id) rooms.add(li.room_id); }
+    const missing = [...rooms].filter((r) => !sess[r]);
+    const lastPin = Object.values(sess || {}).filter((s) => (s.pins || []).length).map((s) => s.date || "").sort().pop() || "";
+    if (missing.length > 3) add("live", "LIVE配信データ", "warn", `直近14日の配信${rooms.size}回のうち${missing.length}回が未収集（次回の自動処理で収集）`);
+    else add("live", "LIVE配信データ", "ok", `正常（直近14日の配信${rooms.size}回を収集済み）${lastPin ? `。ピン留め商品の時間帯はMacの収集で${lastPin}まで` : ""}`);
+  } catch (e) { add("live", "LIVE配信データ", "warn", String(e).slice(0, 100)); }
   // 9) 原価（在庫管理シートからの自動送信）
   try {
     const { get } = await import("../lib/blob.js");

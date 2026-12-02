@@ -125,6 +125,7 @@ export default {
       ["close_months", "POST", "/api/query", { mode: "close_months" }],
       ["forecast_snapshot", "POST", "/api/query", { mode: "forecast_snapshot" }],
       ["finance_sync", "POST", "/api/query", { mode: "finance_sync" }],
+      ["live_sync", "GET", "/api/live_analytics?mode=live_sync&max=5", null],
       ["health_check", "POST", "/api/query", { mode: "health_check" }],
     ];
     for (const [name, method, path, body] of jobs) {
@@ -132,7 +133,7 @@ export default {
       try {
         let r;
         if (env.SELF) r = await env.SELF.fetch(new Request("https://self.internal" + path, init));
-        else r = await vercelAdapter(HANDLERS[path.split("/").pop()], new Request("https://cron.local" + path, init));
+        else r = await vercelAdapter(HANDLERS[path.split("?")[0].split("/").pop()], new Request("https://cron.local" + path, init));
         console.log(name, r.status, (await r.text()).slice(0, 300));
       } catch (e) { console.log(name, "failed", String(e)); }
     }

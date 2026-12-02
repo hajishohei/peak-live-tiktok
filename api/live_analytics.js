@@ -12,7 +12,7 @@
 //   配信中GMV = 分単位データ(performance_per_minutes)の合計（＝配信時間内に発生した売上）
 //   LIVE帰属GMV = 商品別実績(products_performance)の合計（＝配信終了後の後追い購入も含む）
 //   後追いGMV  = LIVE帰属GMV − 配信中GMV
-import { callTT, getShop, loadLiveSessions, loadLiveCache, saveLiveCache } from "./query.js";
+import { callTT, getShop, loadLiveSessions, saveLiveSessions, loadLiveCache, saveLiveCache, getAllOrders } from "./query.js";
 
 function addDay(d) { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); }
 function num(v) { const n = Number(v); return isFinite(n) ? n : 0; }
@@ -183,6 +183,31 @@ export default async function handler(req, res) {
     const shop = await getShop(env);
 
     if (mode === "breakdown") { res.status(200).json(await fetchBreakdown(env, shop, since, until)); return; }
+    // LIVE配信の一覧をサーバーで自動収集：注文の配信ID（room_id＝live_id）から未収集の配信を見つけ、分単位データで開始・終了・GMVを埋める。
+    // Macの収集スクリプト（ピン留め商品の時間帯）とは独立。既存の記録（ピン留めあり）は上書きしない。1回あたり max 件まで。
+    if (mode === "live_sync") {
+      const max = Math.min(6, Number(q.max) || 4);
+      const orders = await getAllOrders(env, shop.cipher);
+      const cur = await loadLiveSessions();
+      const first = {};
+      for (const o of orders) for (const li of o.line_items || []) if (li.room_id) { const t = Number(o.create_time) || 0; if (!first[li.room_id] || t < first[li.room_id]) first[li.room_id] = t; }
+      const todo = Object.keys(first).filter((id) => !cur[id] || !cur[id].startTime).sort((a, b) => first[b] - first[a]);
+      const recs = [];
+      for (const id of todo.slice(0, max)) {
+        const d = await fetchLiveDetail(env, shop, id, { withMinutes: true });
+        const mins = (d.minutes || []).filter((m) => m.start);
+        if (!mins.length) continue;
+        const st = Math.min(...mins.map((m) => m.start)), en = Math.max(...mins.map((m) => m.end || m.start));
+        const j = (t) => new Date((t + 9 * 3600) * 1000).toISOString();
+        const old = cur[id] || {};
+        recs.push({ liveId: id, date: j(st).slice(0, 10), startTime: j(st).slice(11, 16), endTime: j(en).slice(11, 16), durationSec: Math.max(0, en - st),
+          gmv: d.inLiveGmv || 0, units: mins.reduce((a, m) => a + (m.itemsSold || 0), 0), viewers: mins.reduce((a, m) => a + (m.viewers || 0), 0),
+          impressions: mins.reduce((a, m) => a + (m.productImpressions || 0), 0), pins: old.pins || [] });
+      }
+      if (recs.length) await saveLiveSessions(recs);
+      res.status(200).json({ ok: true, found: Object.keys(first).length, todo: todo.length, saved: recs.length, remaining: Math.max(0, todo.length - recs.length) });
+      return;
+    }
     // 診断：APIで「直接/間接」の内訳や精算（振込）データが取れるかを確認する。金額の項目名と構造だけ返す（個人情報なし）
     if (mode === "perf509") {
       const j = await callTT({ path: "/analytics/202509/shop/performance", method: "GET", query: { start_date_ge: since, end_date_lt: addDay(until), currency: "LOCAL", granularity: "ALL" }, env, shopCipher: shop.cipher });
