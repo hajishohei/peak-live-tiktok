@@ -513,6 +513,97 @@ function offLiveAnalysis(valid, ge, lt, refunds, rankByOrder) {
   return { total: Math.round(total), orders, sessions: S.length, unknownOrders: unknown, byTime: fin(byTime), byBuyer: fin(byBuyer), byProduct: fin(byProduct) };
 }
 
+// ===== 精算（TikTokからの振込）のすり合わせ =====
+// 毎晩の定期処理で、TikTokの精算（日次の statement）と注文ごとの精算明細を少しずつKVに貯める。
+// 無料プランは1回の処理で外部呼び出し50回までなので、1回あたり FIN_BUDGET 回までにして続きは次回へ。
+// 精算明細の revenue_amount（割引前−セラー割引＝TikTok負担の割引を含む）は、このツールの売上の定義と同じ基準。
+const FIN_PATH = "tts-finance.json";
+const FIN_BUDGET = 35;
+const FIN_START = "2026-11-01"; // ここから取り込む（11月分をさかのぼって照合するため）
+async function loadFinance() {
+  const empty = { statements: {}, txns: {}, payments: {}, lastSync: null };
+  try { const { get } = await import("../lib/blob.js"); const r = await get(FIN_PATH); if (!r || !r.stream) return empty; const j = JSON.parse(await new Response(r.stream).text()); return { ...empty, ...j }; } catch (e) { return empty; }
+}
+async function saveFinance(f) { const { put } = await import("../lib/blob.js"); await put(FIN_PATH, JSON.stringify(f)); }
+const n0 = (v) => { const x = Number(v); return isFinite(x) ? x : 0; };
+async function syncFinance(env, shopCipher, budget = FIN_BUDGET) {
+  const f = await loadFinance();
+  let calls = 0; const errors = [];
+  const now = Math.floor(Date.now() / 1000);
+  const startTs = Math.floor(Date.parse(FIN_START + "T00:00:00+09:00") / 1000);
+  // 1) 精算の一覧（新しいもの＋状態が変わりうる直近分を取り直す）
+  const known = Object.values(f.statements).map((s) => s.time).filter(Boolean);
+  const ge = known.length ? Math.max(startTs, Math.max(...known) - 10 * 86400) : startTs;
+  let token = "";
+  do {
+    const q = { statement_time_ge: String(ge), statement_time_lt: String(now + 86400), page_size: "100", sort_field: "statement_time", sort_order: "ASC" };
+    if (token) q.page_token = token;
+    const j = await callTT({ path: "/finance/202309/statements", method: "GET", query: q, env, shopCipher }); calls++;
+    if (!j || j.code !== 0) { errors.push("statements: " + ((j && j.message) || "失敗")); break; }
+    for (const s of (j.data || {}).statements || []) {
+      const old = f.statements[s.id] || {};
+      f.statements[s.id] = { id: s.id, time: n0(s.statement_time), revenue: n0(s.revenue_amount), fee: n0(s.fee_amount), shipping: n0(s.shipping_cost_amount), adjustment: n0(s.adjustment_amount), settlement: n0(s.settlement_amount), paymentId: s.payment_id || "", paymentStatus: s.payment_status || "", paymentTime: n0(s.payment_time), done: old.done && old.settlement === n0(s.settlement_amount) ? true : false };
+    }
+    token = (j.data || {}).next_page_token || "";
+  } while (token && calls < 5);
+  // 2) 振込
+  try {
+    const j = await callTT({ path: "/finance/202309/payments", method: "GET", query: { create_time_ge: String(startTs), create_time_lt: String(now + 86400), page_size: "100", sort_field: "create_time" }, env, shopCipher }); calls++;
+    if (j && j.code === 0) for (const p of (j.data || {}).payments || []) f.payments[p.id] = { id: p.id, created: n0(p.create_time), paid: n0(p.paid_time), amount: n0(p.amount && p.amount.value), status: p.status || "" };
+    else errors.push("payments: " + ((j && j.message) || "失敗"));
+  } catch (e) { errors.push("payments: " + String(e).slice(0, 100)); }
+  // 3) 注文ごとの精算明細（まだ取り込んでいない精算から順に）
+  const todo = Object.values(f.statements).filter((s) => !s.done).sort((a, b) => a.time - b.time);
+  for (const s of todo) {
+    if (calls >= budget) break;
+    let tk = s.cursor || ""; let ok = true;
+    do {
+      const q = { page_size: "100", sort_field: "order_create_time", sort_order: "ASC" };
+      if (tk) q.page_token = tk;
+      const j = await callTT({ path: `/finance/202501/statements/${s.id}/statement_transactions`, method: "GET", query: q, env, shopCipher }); calls++;
+      if (!j || j.code !== 0) { errors.push("transactions " + s.id + ": " + ((j && j.message) || "失敗")); ok = false; break; }
+      for (const t of (j.data || {}).transactions || []) {
+        const oid = String(t.order_id || ""); if (!oid) continue;
+        const rec = f.txns[oid] || (f.txns[oid] = { created: n0(t.order_create_time), items: {} });
+        rec.items[t.id] = { st: s.id, type: t.type || "", revenue: n0(t.revenue_amount), fee: n0(t.fee_tax_amount), shipping: n0(t.shipping_cost_amount), adjustment: n0(t.adjustment_amount), settlement: n0(t.settlement_amount) };
+      }
+      tk = (j.data || {}).next_page_token || "";
+      s.cursor = tk;
+    } while (tk && calls < budget);
+    if (ok && !tk) { s.done = true; delete s.cursor; }
+  }
+  f.lastSync = Date.now(); f.lastErrors = errors;
+  await saveFinance(f);
+  const pending = Object.values(f.statements).filter((s) => !s.done).length;
+  return { ok: errors.length === 0, calls, statements: Object.keys(f.statements).length, pending, orders: Object.keys(f.txns).length, errors };
+}
+// 月ごとのすり合わせ：注文を作成した月で、ツールの売上と精算の売上（revenue）を注文単位で比べる
+function reconcileMonth(allOrders, refunds, f, month) {
+  const rows = []; let tool = 0, settledRev = 0, fee = 0, ship = 0, adj = 0, settle = 0, unsettled = 0, unsettledAmt = 0, matched = 0;
+  const seen = new Set();
+  for (const o of allOrders) {
+    if (jstMonthOf(o.create_time) !== month) continue;
+    const st = o.status || o.order_status || "";
+    const tx = f.txns[String(o.id)];
+    const net = EXCLUDE.has(st) ? 0 : Math.max(0, sellerAmount(o) - refundDeduction(o, refunds[o.id] || 0));
+    tool += net;
+    if (!tx) { if (net > 0) { unsettled++; unsettledAmt += net; } continue; }
+    seen.add(String(o.id));
+    const items = Object.values(tx.items);
+    const r = items.reduce((a, x) => a + x.revenue, 0);
+    settledRev += r; fee += items.reduce((a, x) => a + x.fee, 0); ship += items.reduce((a, x) => a + x.shipping, 0); adj += items.reduce((a, x) => a + x.adjustment, 0); settle += items.reduce((a, x) => a + x.settlement, 0);
+    if (Math.abs(Math.round(net) - Math.round(r)) <= 1) matched++;
+    else rows.push({ orderId: String(o.id), status: st, tool: Math.round(net), settled: Math.round(r), diff: Math.round(net - r) });
+  }
+  rows.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+  return { month, toolSales: Math.round(tool), settledRevenue: Math.round(settledRev), fees: Math.round(fee), shipping: Math.round(ship), adjustments: Math.round(adj), settlement: Math.round(settle), matchedOrders: matched, mismatches: rows.slice(0, 50), mismatchCount: rows.length, unsettledOrders: unsettled, unsettledAmount: Math.round(unsettledAmt) };
+}
+function paymentsByMonth(f) {
+  const m = {};
+  for (const p of Object.values(f.payments)) { if (!p.paid) continue; const k = jstMonthOf(p.paid); m[k] = (m[k] || 0) + p.amount; }
+  return m;
+}
+
 // ===== AIに聞く（Claude API） =====
 const ASK_MODEL_DEFAULT = "claude-sonnet-5-5";
 const ASK_SYSTEM = `あなたは株式会社HarboRのEC事業「PeaK TOKYO」（TikTok Shopで婦人服を販売、LIVE配信と動画が主な販路）の売上分析アシスタントです。
@@ -1655,6 +1746,17 @@ export default async function handler(req, res) {
       const b = body || {};
       b.context = { ...(b.context || {}), months };
       res.status(200).json(await askClaude(b));
+      return;
+    }
+    // 精算（TikTokからの振込）の取り込みと、月ごとのすり合わせ
+    if (mode === "finance_sync") { res.status(200).json(await syncFinance(env, shop.cipher, Math.min(45, Number(body && body.budget) || FIN_BUDGET))); return; }
+    if (mode === "finance") {
+      const rf = await getRefundsByOrder(env, shop.cipher);
+      const f = await loadFinance();
+      const cur = jstMonthOf(Date.now() / 1000);
+      const months = []; for (let i = 0; i < 4; i++) { const d = new Date(Date.UTC(Number(cur.slice(0, 4)), Number(cur.slice(5, 7)) - 1 - i, 1)); const m = d.toISOString().slice(0, 7); if (m >= FIN_START.slice(0, 7)) months.push(m); }
+      const pays = paymentsByMonth(f);
+      res.status(200).json({ ok: true, lastSync: f.lastSync, lastErrors: f.lastErrors || [], pendingStatements: Object.values(f.statements).filter((x) => !x.done).length, months: months.map((m) => ({ ...reconcileMonth(allOrders, rf.byOrder || {}, f, m), paidInMonth: Math.round(pays[m] || 0) })) });
       return;
     }
     // 事業部の売上管理シート（R8 随時売上）に貼る月次明細。ツールの売上と1円単位で一致する。
