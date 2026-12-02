@@ -3162,6 +3162,10 @@ async function bdLoad(){
   const tot=g.total||1;
   el.className=""; el.innerHTML=`<table><thead><tr><th>経由</th><th style="text-align:right">GMV（TikTok分析）</th><th style="text-align:right">構成比</th><th style="text-align:right">売上に当てはめた額</th><th>中身</th></tr></thead><tbody>${rows.map(x=>`<tr><td><b>${x[0]}</b></td><td>${yen(x[2])}</td><td>${(x[2]/tot*100).toFixed(1)}%</td><td>${yen(sales*x[2]/tot)}</td><td style="white-space:normal;text-align:left;font-size:12px">${x[1]}</td></tr>`).join("")}
   <tr style="font-weight:700;background:#f2f1ed"><td>合計</td><td>${yen(g.total)}</td><td>100%</td><td>${yen(sales)}</td><td></td></tr></tbody></table>
+  ${(()=>{ const c=DATA.channel; if(!c) return ""; const tot=c.live+c.other+c.unknown||1;
+    return `<div style="margin:10px 0 4px;padding:10px 12px;background:#f2f6f1;border-radius:8px;font-size:13px"><b>注文データで見たLIVE経由の売上（実額）</b><br>
+    LIVE経由 <b>${yen(c.live)}</b>（${(c.live/tot*100).toFixed(1)}%・${c.liveOrders.toLocaleString()}件・配信${c.rooms}回）　／　LIVE以外（動画・商品カードなど） <b>${yen(c.other)}</b>（${(c.other/tot*100).toFixed(1)}%）${c.unknown>0?`　／　判定できない古い注文 ${yen(c.unknown)}`:""}
+    <div class="muted" style="font-size:11.5px;margin-top:4px">注文の商品ごとに付いているLIVE配信のIDで判定した実際の売上です（上の表の売上と同じ定義）。動画経由と商品カード経由は注文データでは区別できないため「LIVE以外」にまとめています。</div></div>`; })()}
   <p class="note" style="margin:6px 0 0;font-size:11.5px">GMVはセラーセンター「分析」と同じTikTokの集計です（GMVの細かい定義はTikTok側のもので、上の「売上」とは一致しません）。「売上に当てはめた額」は、上の「売上」をGMVの構成比で分けた目安です。経由の判定はTikTokが行っており、注文管理CSVの「注文チャネル」とは数え方が異なります（詳しくは「動画分析」タブ）。</p>`;
 }
 /* ===== 事業部の売上管理シート用 月次明細（/api/query mode:sales_lines） ===== */
@@ -3264,7 +3268,7 @@ function askCtx(){
   const top=(arr,n)=>(arr||[]).slice(0,n).map(x=>({name:x.name,sales:Math.round(x.net||x.sales||0),units:x.units,orders:x.orders,grossProfit:x.grossProfit!=null?Math.round(x.grossProfit):undefined,stock:x.ttStock!=null?x.ttStock:x.stock,newBuyers:x.newBuyers,existBuyers:x.existBuyers}));
   const tr=D.trends||{};
   return {
-    period:D.range, totals:{sales:Math.round(t.sales||0),orders:t.orders,units:t.units,aov:Math.round(t.aov||0),refunded:Math.round(t.refundedAmt||0),ttFunded:Math.round(t.ttFunded||0)},
+    period:D.range, liveVsOther:D.channel, totals:{sales:Math.round(t.sales||0),orders:t.orders,units:t.units,aov:Math.round(t.aov||0),refunded:Math.round(t.refundedAmt||0),ttFunded:Math.round(t.ttFunded||0)},
     profit:D.profit?{revenue:Math.round(D.profit.revenue||0),grossProfit:Math.round(D.profit.grossProfit||0),grossMargin:D.profit.grossMargin}:null,
     cancellations:D.cancellations?{count:D.cancellations.count,rate:D.cancellations.rate}:null,
     customers:D.customers?Object.fromEntries(Object.entries(D.customers).filter(([k,v])=>typeof v!=="object")):null,

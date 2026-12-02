@@ -302,7 +302,7 @@ function peekRefundCache(shopCipher) {
 // 過去注文を1ファイルに「冷凍保存」し、毎回は直近のみAPI取得して合体する。
 const LOOKBACK_DAYS = 400;          // スナップショット未設定時のフル取得日数
 const COLD_INIT_DAYS = 90;          // H-1: スナップショット不在の初回は直近この日数だけ取得（フル400日はHobbyでタイムアウトするため）。全期間は /api/snapshot（履歴を更新）で後追い構築。
-const SNAPSHOT_SCHEMA = 5;          // H-5: trimOrderの構造版数（tt_funded/user_id/buyer_name を含む=2、list_total(上代)を含む=3、product_id/sku_id(シート原価の照合用)を含む=4、売上定義用の sub_total・送料・明細ID/明細割引を含む=5）。古い版数のスナップショットは再構築を促す。
+const SNAPSHOT_SCHEMA = 6;          // H-5: trimOrderの構造版数（tt_funded/user_id/buyer_name を含む=2、list_total(上代)を含む=3、product_id/sku_id(シート原価の照合用)を含む=4、売上定義用の sub_total・送料・明細ID/明細割引を含む=5）。古い版数のスナップショットは再構築を促す。
 const SNAPSHOT_OVERLAP_DAYS = 1;    // 直近の状態変化(キャンセル等)を取りこぼさない重複日数
 const REFRESH_MIN_DAYS = 52;       // 締め前の月（最長で前月1日〜今日＝約51日）を毎回まるごと取り直す        // 直近この日数は毎回再取得し、最新項目(TT負担クーポン等)で上書き
 const ROLL_THRESHOLD_SEC = 6 * 3600; // 基準日がこれ以上前なら自動ロール（前進）して保存
@@ -348,6 +348,8 @@ function trimOrder(o) {
       sale_price: Number(li.sale_price || 0) || 0,
       original_price: pick(li, "original_price"), seller_discount: pick(li, "seller_discount"), platform_discount: pick(li, "platform_discount"),
       seller_sku: li.seller_sku || li.sku_id || "",
+      // LIVE配信の部屋ID。値あり＝LIVE経由、""＝LIVE以外。項目が無い（undefined）古い注文は「不明」
+      room_id: li.room_id != null && li.room_id !== "" && li.room_id !== "0" ? String(li.room_id) : "",
       product_id: li.product_id || "",
       sku_id: li.sku_id || "",
     })),
@@ -482,7 +484,7 @@ const ASK_SYSTEM = `あなたは株式会社HarboRのEC事業「PeaK TOKYO」（
 - データで答えられない質問は、何のデータがあれば答えられるかを書く。
 - 金額は「1,234,567円」の形。前置きや締めの挨拶は書かない。
 - 見出しは「■」、箇条書きは「・」か「1.」を使い、Markdownの記号（**や#）は使わない。全体で800字程度までに収める。
-- データの「months」は月ごとの集計（今月は途中）、「period」と「totals」「topProducts」は画面で選んでいる期間、「monthly」は全期間の月別推移、「cohort」はリピート分析、「forecast」は今月の着地予想。`;
+- データの「months」は月ごとの集計（今月は途中）、「period」と「totals」「topProducts」は画面で選んでいる期間、「monthly」は全期間の月別推移、「cohort」はリピート分析、「forecast」は今月の着地予想、「liveVsOther」は注文データで判定したLIVE経由とそれ以外の売上（選んでいる期間）。`;
 async function askClaude(body) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return { ok: false, error: "Claude APIキーが未設定です（Cloudflare Workers のシークレット ANTHROPIC_API_KEY）" };
@@ -1018,6 +1020,7 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
   let sales = 0, count = 0, units = 0, currency = "JPY";
   let cancelledCount = 0, cancelledAmt = 0, cancelledUnits = 0;
   let grossSales = 0, refundedAmt = 0, refundedCount = 0; // 返金済みを売上から差し引く
+  const channel = { live: 0, other: 0, unknown: 0, liveOrders: new Set(), rooms: new Set() }; // 注文データ（明細のroom_id）で見たLIVE経由の売上
   let ttFundedTotal = 0; // 売上に含めたTikTok負担クーポンの合計（参考表示用）
   let returnsCount = 0, returnsAmount = 0; // 返品・返金済み（選択期間の注文に紐づくもの）
   const cancelByBuyer = {}; // buyerKey -> {count, amount}
@@ -1101,6 +1104,9 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
       const name = prodName(li); const _rawSp = Number(li.sale_price || 0) || 0;
       const _inW = !_useKeep || !_ret.has(String(li.id || ""));
       const sp = _inW && _wSum > 0 ? amt * _rawSp / _wSum : 0;           // この明細のネット売上（明細の合計＝注文のネット売上）
+      if (li.room_id === undefined) channel.unknown += sp;
+      else if (li.room_id) { channel.live += sp; channel.liveOrders.add(o.id); channel.rooms.add(li.room_id); }
+      else channel.other += sp;
       const listSp = _rawSp * _listFac; // この明細の上代按分額（原価推定専用。返金があっても原価は減らさない）
       const p = byProduct[name] || (byProduct[name] = { net: 0, listNet: 0, units: 0, _orders: new Set(), _new: new Set(), _exist: new Set(), sellerSku: "", productId: "", skuUnits: {} });
       if (!p.sellerSku && (li.seller_sku || li.sku_id)) p.sellerSku = String(li.seller_sku || li.sku_id);
@@ -1300,6 +1306,7 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
   return {
     currency,
     totals: { sales, grossSales, refundedAmt, refundedCount, ttFunded: ttFundedTotal, orders: count, units, aov: count ? sales / count : 0 },
+    channel: { live: Math.round(channel.live), other: Math.round(channel.other), unknown: Math.round(channel.unknown), liveOrders: channel.liveOrders.size, rooms: channel.rooms.size },
     returns: { count: returnsCount, amount: returnsAmount },
     returnCustomers,
     cancellations: { count: cancelledCount, amount: cancelledAmt, units: cancelledUnits, rate: totalOrders ? cancelledCount / totalOrders : 0, totalOrders, ...cancellationDetail },
