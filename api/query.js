@@ -470,6 +470,49 @@ async function closeMonths(allOrders, refundByOrder) {
   return { ok: true, closed, months };
 }
 
+// 配信外の購入（注文明細に配信IDが無い＝商品カード・動画経由）の分析。
+// 配信の時間帯は、配信IDごとの注文の最初〜最後の時刻で推定する（配信中に注文が無い時間は分からない）。
+function offLiveAnalysis(valid, ge, lt, refunds, rankByOrder) {
+  const sess = {}; // room_id -> [start, end]
+  const liveProdTimes = {}; // 商品名 -> 配信で売れた時刻
+  for (const o of valid) {
+    const t = Number(o.create_time) || 0;
+    if (t < ge - 8 * 86400 || t >= lt) continue;
+    for (const li of o.line_items || []) {
+      if (!li.room_id) continue;
+      const s = sess[li.room_id] || (sess[li.room_id] = [t, t]); if (t < s[0]) s[0] = t; if (t > s[1]) s[1] = t;
+      (liveProdTimes[li.product_name] = liveProdTimes[li.product_name] || []).push(t);
+    }
+  }
+  const S = Object.values(sess).sort((a, b) => a[0] - b[0]);
+  const bucket = (t) => {
+    let lastEnd = null;
+    for (const [a, b] of S) { if (t >= a - 900 && t <= b + 1800) return "配信中"; if (b < t) lastEnd = b; }
+    if (lastEnd == null) return "配信なし";
+    const h = (t - lastEnd) / 3600;
+    return h <= 3 ? "配信終了から3時間以内" : h <= 24 ? "配信終了から24時間以内" : "配信から24時間超";
+  };
+  const add = (m, k, v) => { const x = m[k] || (m[k] = { sales: 0, orders: 0 }); x.sales += v; x.orders += 1; };
+  const byTime = {}, byBuyer = {}, byProduct = {};
+  let total = 0, orders = 0, unknown = 0;
+  for (const o of valid) {
+    const t = Number(o.create_time) || 0;
+    if (!(t >= ge && t < lt)) continue;
+    const lis = o.line_items || [];
+    if (lis.some((li) => li.room_id === undefined)) { unknown++; continue; }
+    if (lis.some((li) => li.room_id)) continue; // 配信IDのある注文（配信中の購入）は除く
+    const net = Math.max(0, sellerAmount(o) - refundDeduction(o, refunds[o.id] || 0));
+    if (net <= 0) continue;
+    total += net; orders++;
+    add(byTime, bucket(t), net);
+    add(byBuyer, (rankByOrder[o.id] || 1) > 1 ? "既存顧客（2回目以降）" : "新規（初めての購入）", net);
+    const inLive = lis.some((li) => (liveProdTimes[li.product_name] || []).some((x) => x <= t && x >= t - 7 * 86400));
+    add(byProduct, inLive ? "直近7日に配信で売れた商品" : "配信で売れていない商品", net);
+  }
+  const fin = (m) => Object.entries(m).map(([k, v]) => ({ key: k, sales: Math.round(v.sales), orders: v.orders, share: total ? v.sales / total : 0 })).sort((a, b) => b.sales - a.sales);
+  return { total: Math.round(total), orders, sessions: S.length, unknownOrders: unknown, byTime: fin(byTime), byBuyer: fin(byBuyer), byProduct: fin(byProduct) };
+}
+
 // ===== AIに聞く（Claude API） =====
 const ASK_MODEL_DEFAULT = "claude-sonnet-5-5";
 const ASK_SYSTEM = `あなたは株式会社HarboRのEC事業「PeaK TOKYO」（TikTok Shopで婦人服を販売、LIVE配信と動画が主な販路）の売上分析アシスタントです。
@@ -484,7 +527,7 @@ const ASK_SYSTEM = `あなたは株式会社HarboRのEC事業「PeaK TOKYO」（
 - データで答えられない質問は、何のデータがあれば答えられるかを書く。
 - 金額は「1,234,567円」の形。前置きや締めの挨拶は書かない。
 - 見出しは「■」、箇条書きは「・」か「1.」を使い、Markdownの記号（**や#）は使わない。全体で800字程度までに収める。
-- データの「months」は月ごとの集計（今月は途中）、「period」と「totals」「topProducts」は画面で選んでいる期間、「monthly」は全期間の月別推移、「cohort」はリピート分析、「forecast」は今月の着地予想、「liveVsOther」は注文データで判定したLIVE経由とそれ以外の売上（選んでいる期間）。`;
+- データの「months」は月ごとの集計（今月は途中）、「period」と「totals」「topProducts」は画面で選んでいる期間、「monthly」は全期間の月別推移、「cohort」はリピート分析、「forecast」は今月の着地予想、「liveVsOther」は注文の配信IDで判定した配信中の購入（live）と配信IDなし（other）、「offLive」は配信IDなしの購入の時間・購入者・商品の内訳、「channelGmv」はTikTok分析のGMV内訳（live/video=動画の直接分のみ/productCard=商品カード。動画やLIVEで商品をクリックし後で買った間接分は商品カードに含まれる）。`;
 async function askClaude(body) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return { ok: false, error: "Claude APIキーが未設定です（Cloudflare Workers のシークレット ANTHROPIC_API_KEY）" };
@@ -1307,6 +1350,7 @@ function aggregate(allOrders, ge, lt, refundByOrder) {
     currency,
     totals: { sales, grossSales, refundedAmt, refundedCount, ttFunded: ttFundedTotal, orders: count, units, aov: count ? sales / count : 0 },
     channel: { live: Math.round(channel.live), other: Math.round(channel.other), unknown: Math.round(channel.unknown), liveOrders: channel.liveOrders.size, rooms: channel.rooms.size },
+    offLive: offLiveAnalysis(valid, ge, lt, refunds, rankByOrder),
     returns: { count: returnsCount, amount: returnsAmount },
     returnCustomers,
     cancellations: { count: cancelledCount, amount: cancelledAmt, units: cancelledUnits, rate: totalOrders ? cancelledCount / totalOrders : 0, totalOrders, ...cancellationDetail },

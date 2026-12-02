@@ -3149,6 +3149,7 @@ function vdRenderList(){
 })();
 /* ===== 概要：売上の内訳（TikTokの分析データ：LIVE／動画／商品カード） ===== */
 let bdKey="";
+let bdData=null;
 async function bdLoad(){
   if(!DATA||!DATA.range) return; const r=DATA.range, key=r.since+"_"+r.until; if(key===bdKey) return; bdKey=key;
   const el=document.getElementById("bdBody"); if(!el) return; el.textContent="読み込み中…";
@@ -3156,17 +3157,23 @@ async function bdLoad(){
   for(let i=0;i<3&&!(b&&b.ok);i++){ try{ b=await fetch(`/api/live_analytics?mode=breakdown&since=${r.since}&until=${r.until}`,{credentials:"include"}).then(x=>x.json()); }catch(e){} if(!(b&&b.ok)) await new Promise(z=>setTimeout(z,4000)); }
   if(bdKey!==key) return;
   if(!(b&&b.ok)){ el.textContent="内訳を取得できませんでした（TikTokの分析データ）"; return; }
+  bdData=b.gmv;
   const g=b.gmv, sales=(DATA.totals&&DATA.totals.sales)||0, other=Math.max(0,g.total-g.live-g.video-g.productCard);
-  const rows=[["LIVE経由","LIVE配信の商品から購入",g.live],["動画経由","動画（自社・アフィリエイト）がきっかけの購入",g.video],["商品カード経由","ショップタブ・検索・おすすめ等の商品ページから購入",g.productCard]];
+  const rows=[["LIVE経由","LIVEの画面の商品リンクからその場で購入",g.live],["動画経由（直接）","動画の商品リンクからその場で購入",g.video],["商品カード経由","ショップタブ・検索・おすすめ等の商品ページから購入。動画やLIVEで商品をクリックし、あとで買った分（TikTokの言う間接GMV）もここに入る",g.productCard]];
   if(other>0) rows.push(["その他","上の3つに分類されない分",other]);
   const tot=g.total||1;
   el.className=""; el.innerHTML=`<table><thead><tr><th>経由</th><th style="text-align:right">GMV（TikTok分析）</th><th style="text-align:right">構成比</th><th style="text-align:right">売上に当てはめた額</th><th>中身</th></tr></thead><tbody>${rows.map(x=>`<tr><td><b>${x[0]}</b></td><td>${yen(x[2])}</td><td>${(x[2]/tot*100).toFixed(1)}%</td><td>${yen(sales*x[2]/tot)}</td><td style="white-space:normal;text-align:left;font-size:12px">${x[1]}</td></tr>`).join("")}
   <tr style="font-weight:700;background:#f2f1ed"><td>合計</td><td>${yen(g.total)}</td><td>100%</td><td>${yen(sales)}</td><td></td></tr></tbody></table>
   ${(()=>{ const c=DATA.channel; if(!c) return ""; const tot=c.live+c.other+c.unknown||1;
-    return `<div style="margin:10px 0 4px;padding:10px 12px;background:#f2f6f1;border-radius:8px;font-size:13px"><b>注文データで見たLIVE経由の売上（実額）</b><br>
-    LIVE経由 <b>${yen(c.live)}</b>（${(c.live/tot*100).toFixed(1)}%・${c.liveOrders.toLocaleString()}件・配信${c.rooms}回）　／　LIVE以外（動画・商品カードなど） <b>${yen(c.other)}</b>（${(c.other/tot*100).toFixed(1)}%）${c.unknown>0?`　／　判定できない古い注文 ${yen(c.unknown)}`:""}
-    <div class="muted" style="font-size:11.5px;margin-top:4px">注文の商品ごとに付いているLIVE配信のIDで判定した実際の売上です（上の表の売上と同じ定義）。動画経由と商品カード経由は注文データでは区別できないため「LIVE以外」にまとめています。</div></div>`; })()}
-  <p class="note" style="margin:6px 0 0;font-size:11.5px">GMVはセラーセンター「分析」と同じTikTokの集計です（GMVの細かい定義はTikTok側のもので、上の「売上」とは一致しません）。「売上に当てはめた額」は、上の「売上」をGMVの構成比で分けた目安です。経由の判定はTikTokが行っており、注文管理CSVの「注文チャネル」とは数え方が異なります（詳しくは「動画分析」タブ）。</p>`;
+    return `<div style="margin:10px 0 4px;padding:10px 12px;background:#f2f6f1;border-radius:8px;font-size:13px"><b>配信中の購入（注文の配信IDで判定・実額）</b><br>
+    配信IDあり <b>${yen(c.live)}</b>（${(c.live/tot*100).toFixed(1)}%・${c.liveOrders.toLocaleString()}件・配信${c.rooms}回）　／　配信IDなし <b>${yen(c.other)}</b>（${(c.other/tot*100).toFixed(1)}%）${c.unknown>0?`　／　判定できない古い注文 ${yen(c.unknown)}`:""}
+    <div class="muted" style="font-size:11.5px;margin-top:4px">注文の商品に付くLIVE配信のIDで判定した実際の売上です。LIVEのカゴからの購入に加え、配信中にショップの商品ページから買った注文の一部にも配信IDが付くため、上の表の「LIVE経由」より大きくなります。</div></div>`; })()}
+  ${(()=>{ const f=DATA.offLive; if(!f||!f.orders) return ""; const pc=x=>(x*100).toFixed(1)+"%";
+    const tb=(title,arr)=>`<div style="flex:1;min-width:220px"><div style="font-weight:700;font-size:12.5px;margin-bottom:4px">${title}</div><table style="width:100%"><tbody>${arr.map(r=>`<tr><td style="text-align:left;white-space:normal">${esc(r.key)}</td><td>${yen(r.sales)}</td><td>${pc(r.share)}</td></tr>`).join("")}</tbody></table></div>`;
+    return `<div style="margin:10px 0 4px;padding:10px 12px;background:#f6f5f1;border-radius:8px;font-size:13px"><b>配信IDのない購入（商品カード・動画）の中身</b>　${yen(f.total)}・${f.orders.toLocaleString()}件
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px">${tb("買った時間（配信との関係）",f.byTime)}${tb("買った人",f.byBuyer)}${tb("買った商品",f.byProduct)}</div>
+    <div class="muted" style="font-size:11.5px;margin-top:6px">配信の時間帯は、配信IDの付いた注文の最初〜最後の時刻から推定しています（期間内の配信${f.sessions}回）。ほぼ毎日配信している期間は「24時間以内」が多くなりやすく、LIVEと無関係の流入を切り分けるには配信のない日との比較が必要です。誰がLIVEや動画を見ていたかはTikTokがデータを出していないため分かりません。</div></div>`; })()}
+  <p class="note" style="margin:6px 0 0;font-size:11.5px">GMVはTikTokの集計（お客様の支払額ベース・TikTok負担の割引を含まない）で、動画は「直接」の分だけです。セラーセンターの動画GMVに出る「間接的な動画GMV」は、この表では商品カードに入っています。GMVはセラーセンター「分析」と同じTikTokの集計です（GMVの細かい定義はTikTok側のもので、上の「売上」とは一致しません）。「売上に当てはめた額」は、上の「売上」をGMVの構成比で分けた目安です。経由の判定はTikTokが行っており、注文管理CSVの「注文チャネル」とは数え方が異なります（詳しくは「動画分析」タブ）。</p>`;
 }
 /* ===== 事業部の売上管理シート用 月次明細（/api/query mode:sales_lines） ===== */
 let SL=null;
@@ -3268,7 +3275,7 @@ function askCtx(){
   const top=(arr,n)=>(arr||[]).slice(0,n).map(x=>({name:x.name,sales:Math.round(x.net||x.sales||0),units:x.units,orders:x.orders,grossProfit:x.grossProfit!=null?Math.round(x.grossProfit):undefined,stock:x.ttStock!=null?x.ttStock:x.stock,newBuyers:x.newBuyers,existBuyers:x.existBuyers}));
   const tr=D.trends||{};
   return {
-    period:D.range, liveVsOther:D.channel, totals:{sales:Math.round(t.sales||0),orders:t.orders,units:t.units,aov:Math.round(t.aov||0),refunded:Math.round(t.refundedAmt||0),ttFunded:Math.round(t.ttFunded||0)},
+    period:D.range, liveVsOther:D.channel, offLive:D.offLive, channelGmv:(typeof bdData!=="undefined"&&bdData)?bdData:null, totals:{sales:Math.round(t.sales||0),orders:t.orders,units:t.units,aov:Math.round(t.aov||0),refunded:Math.round(t.refundedAmt||0),ttFunded:Math.round(t.ttFunded||0)},
     profit:D.profit?{revenue:Math.round(D.profit.revenue||0),grossProfit:Math.round(D.profit.grossProfit||0),grossMargin:D.profit.grossMargin}:null,
     cancellations:D.cancellations?{count:D.cancellations.count,rate:D.cancellations.rate}:null,
     customers:D.customers?Object.fromEntries(Object.entries(D.customers).filter(([k,v])=>typeof v!=="object")):null,
